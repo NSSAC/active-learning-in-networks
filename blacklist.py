@@ -50,8 +50,9 @@ blacklisted_intermediaries = intermediaries.merge(blacklist_df, on='name')
 blacklisted_officers = officers.merge(blacklist_df, on='name')
 blacklisted_others = others.merge(blacklist_df, on='name')
 
-blacklist_names = pd.concat([df['name'] for df in [blacklisted_entities, blacklisted_intermediaries, blacklisted_officers, blacklisted_others]]).unique()
+blacklist_in_offshore = pd.concat(
+    [df[['name','node_id']] for df in [blacklisted_entities, blacklisted_intermediaries, blacklisted_officers, blacklisted_others]], ignore_index=True).drop_duplicates(subset=['node_id'])
 
 # Save the blacklist table
-print(f"Total blacklisted: {blacklist_names.shape[0]}")
-pd.DataFrame(blacklist_names).to_csv('blacklist.csv', index=False)
+print(f"Total blacklisted: {blacklist_in_offshore.shape[0]}")
+pd.DataFrame(blacklist_in_offshore).to_csv('blacklist.csv', index=False)
