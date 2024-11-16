@@ -1,4 +1,4 @@
-# %%
+from utils import read_offshore
 import pandas as pd
 import numpy as np
 import networkx as nx
@@ -6,18 +6,18 @@ import cugraph
 import time
 
 # Read the offshore dataset
+node_files, relationships = read_offshore('.cache')
+# The relationships table contains the edges (relationships) 
+# in the network The columns `node_start_id` and `node_start_end` 
+# contain the source and destination of each relationship
 
 # Each one of these files contains a table of information about a type
 # of nodes.
-addresses = pd.read_csv('nodes-addresses.csv')
-entities = pd.read_csv('nodes-entities.csv', low_memory=False)
-intermediaries = pd.read_csv('nodes-intermediaries.csv', low_memory=False)
-officers = pd.read_csv('nodes-officers.csv', low_memory=False)
-others = pd.read_csv('nodes-others.csv', low_memory=False)
-# This table contains the edges (relationships) in the network
-# The columns `node_start_id` and `node_start_end` contain the 
-# source and destination of each relationship
-relationships = pd.read_csv('relationships.csv', low_memory=False)
+addresses = node_files['addresses']
+entities = node_files['entities']
+intermediaries = node_files['intermediaries']
+officers = node_files['officers']
+others = node_files['others']
 
 
 # We select the relationships of the panama papers graph
