@@ -150,13 +150,15 @@ def read_csv(sources, out_folder='blacklist_csv'):
     # Add the names and aliase to a single Series
     blacklist_names = pd.concat([blacklist_df['name'], pd.DataFrame(alias_list, columns=['name'])], axis=0).drop_duplicates()
     return blacklist_names
-USE_TXT = False
+USE_TXT = True
 USE_CSV = True
 if USE_CSV:
+    print(f"Using {len(sources_csv)} CSV sources")
     blacklist_names_csv = read_csv(sources_csv)
 else:
     blacklist_names_csv = pd.DataFrame([], columns=['name'])
 if USE_TXT:
+    print(f"Using {len(sources_txt)} txt sources")
     blacklist_names_txt = read_txt_names(sources_txt)
 else:
     blacklist_names_txt = pd.DataFrame([], columns=['name'])
@@ -181,5 +183,10 @@ blacklist_in_offshore = pd.concat(
     [df[['name','node_id']] for df in [blacklisted_entities, blacklisted_intermediaries, blacklisted_officers, blacklisted_others, blacklisted_addresses]], ignore_index=True).drop_duplicates(subset=['node_id'])
 
 # Save the blacklist table
-print(f"Total blacklisted: {blacklist_in_offshore.shape[0]}")
+print(f"Total blacklisted in offshore: {blacklist_in_offshore.shape[0]}")
+# We select the relationships of the panama papers graph
+panama_relationships = relationships[relationships['sourceID'] == 'Panama Papers']
+# We select the nodes of the panama papers graph
+panama_nodes = pd.DataFrame(pd.concat([panama_relationships['node_id_start'], panama_relationships['node_id_end']]).unique(), columns=['node_id'])
+print(f"Total blacklisted in Panama Papers: {blacklist_in_offshore.merge(panama_nodes, on='node_id', how='inner').shape[0]}")
 pd.DataFrame(blacklist_in_offshore).to_csv('blacklist.csv', index=False)
