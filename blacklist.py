@@ -3,12 +3,20 @@ This file uses a dataset from "opensanctions" to find nodes that
 are "blacklisted" i.e. anomolous nodes
 '''
 # %%
+import json
+from datetime import datetime
 import pandas as pd
 import urllib.request
 import numpy as np
 import networkx as nx
 import time
 import os
+import sys
+
+if len(sys.argv) >= 2:
+    output_file_prefix = sys.argv[1]
+else:
+    output_file_prefix = datetime.now().strftime("%Y%m%d")
 
 def read_offshore(cache_path):
     LINK='https://offshoreleaks-data.icij.org/offshoreleaks/csv/full-oldb.LATEST.zip'
@@ -55,79 +63,63 @@ intermediaries['name'] = intermediaries['name'].apply(lambda x: str(x).strip())
 officers['name'] = officers['name'].apply(lambda x: str(x).strip())
 others['name'] = others['name'].apply(lambda x: str(x).strip())
 addresses['name'] = addresses['name'].apply(lambda x: str(x).strip())
-
+opensanctions_URL = 'https://data.opensanctions.org/datasets'
 # Sanction database txt files
-sources_txt = [
+sources_raw = [
     ## Consolidated dataset
-    ('https://data.opensanctions.org/datasets/20241118/sanctions/names.txt?v=20241118194703-hzh', 'consolidated.txt'),
+    ('sanctions', '20210901'),
     ## Datasets from Joersti et al.
-    ('https://data.opensanctions.org/datasets/20241106/un_sc_sanctions/names.txt?v=20241106200104-fzg', 'UN'),
-    ('https://data.opensanctions.org/datasets/20241106/ua_sfms_blacklist/names.txt?v=20241106212603-cjr','Ukraine'),
-    ('https://data.opensanctions.org/datasets/20241106/ch_seco_sanctions/names.txt?v=20241106220902-gkv','swiss'),
-    ('https://data.opensanctions.org/datasets/20241106/us_ofac_cons/names.txt?v=20241106223502-dsx','US'),
-    ('https://data.opensanctions.org/datasets/20241106/us_bis_denied/names.txt?v=20241106165714-hdt','denied'),
-    ('https://data.opensanctions.org/datasets/20241106/gb_hmt_sanctions/names.txt?v=20241106221402-dws', 'uk'),
-    ('https://data.opensanctions.org/datasets/20241106/kg_fiu_national/names.txt?v=20241106095704-clv', 'kyrgzu'),
-    ('https://data.opensanctions.org/datasets/20241106/eu_fsf/names.txt?v=20241106225702-fia', 'eu1'),
-    ('https://data.opensanctions.org/datasets/20241119/eu_travel_bans/names.txt?v=20241119003704-kff','eu2'),
-    ('https://data.opensanctions.org/datasets/20241118/eu_edes/names.txt?v=20241118210903-ftl', 'eu3'),
-    ('https://data.opensanctions.org/datasets/20241118/eu_esma_sanctions/names.txt?v=20241118092106-hpb', 'eu4'),
-    ('https://data.opensanctions.org/datasets/20241118/eu_esma_saris/names.txt?v=20241118190703-bqz', 'eu5'),
-    ('https://data.opensanctions.org/datasets/20241119/eu_sanctions_map/names.txt?v=20241119004805-hzk', 'eu6')
+    ('un_sc_sanctions', '20210901'),
+    ('ua_sfms_blacklist','20210901'),
+    ('ch_seco_sanctions','20210901'),
+    ('us_ofac_cons','20210901'),
+    ('us_bis_denied','20210901'),
+    ('gb_hmt_sanctions', '20210901'),
+    ('kg_fiu_national', '20210901'),
+    ('eu_fsf', '20210901'),
+    ## Additional EU
+    #('eu_travel_bans','20210901'),
+    #('eu_edes', '20210901'),
+    #('eu_esma_sanctions', '20210901'),
+    #('eu_esma_saris', '20210901'),
+    #('eu_sanctions_map', '20210901')
 ]
-# Sanction database csv files
-sources_csv = [
-    ## Consolidated dataset
-    ('https://data.opensanctions.org/datasets/20241112/sanctions/targets.simple.csv?v=20241112134709-bjn', 'consol.csv'),
-    ## Datasets from Joersti et al.
-    ('https://data.opensanctions.org/datasets/20241106/un_sc_sanctions/targets.simple.csv?v=20241106200104-fzg', 'un.csv'),
-    ('https://data.opensanctions.org/datasets/20241106/ua_sfms_blacklist/targets.simple.csv?v=20241106212603-cjr', 'ikrain.csv'),
-    ('https://data.opensanctions.org/datasets/20241106/ch_seco_sanctions/targets.simple.csv?v=20241106220902-gkv', 'swiss.csv'),
-    ('https://data.opensanctions.org/datasets/20241106/us_ofac_cons/targets.simple.csv?v=20241106223502-dsx', 'us.csv'),
-    ('https://data.opensanctions.org/datasets/20241106/us_bis_denied/targets.simple.csv?v=20241106165714-hdt', 'denied.csv'),
-    ('https://data.opensanctions.org/datasets/20241106/gb_hmt_sanctions/targets.simple.csv?v=20241106221402-dws','uk.csv'),
-    ('https://data.opensanctions.org/datasets/20241106/kg_fiu_national/targets.simple.csv?v=20241106095704-clv','k.csv'),
-    ('https://data.opensanctions.org/datasets/20241106/eu_fsf/targets.simple.csv?v=20241106225702-fia','eu1'),
-    ('https://data.opensanctions.org/datasets/20241119/eu_travel_bans/targets.simple.csv?v=20241119003704-kff','eu2'),
-    ('https://data.opensanctions.org/datasets/20241119/eu_travel_bans/targets.simple.csv?v=20241119003704-kff','eu2'),
-    ('https://data.opensanctions.org/datasets/20241118/eu_edes/targets.simple.csv?v=20241118210903-ftl','eu3'),
-    ('https://data.opensanctions.org/datasets/20241118/eu_esma_sanctions/targets.simple.csv?v=20241118092106-hpb','eu3'),
-    ('https://data.opensanctions.org/datasets/20241118/eu_esma_saris/targets.simple.csv?v=20241118190703-bqz','eu4'),
-    ('https://data.opensanctions.org/datasets/20241119/eu_sanctions_map/targets.simple.csv?v=20241119004805-hzk','eu5'),
-]
-# Donwload and read txt file names
-def read_txt_names(sources, out_folder='blacklist_txt'):
+def download_files(sources, file_type, out_folder='.cache'):
     # Download the files
+    files = []
+    links = []
     if os.path.isdir(out_folder) == False:
         os.mkdir(out_folder)
-    for i, (link, name) in enumerate(sources):
-        path = os.path.join(out_folder, name)
+    for i, (name, date) in enumerate(sources):
+        path = os.path.join(out_folder, name,date,file_type)
+        url = f"{opensanctions_URL}/{date}/{name}/{file_type}"
+        links.append(url)
         if not os.path.isfile(path):
-            urllib.request.urlretrieve(link, path)
-        sources[i] = (link, name, path)
-
+            print(f"Downloading {name} from {url}")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            urllib.request.urlretrieve(url, path)
+        else:
+            print(f"Found {name}")
+        files.append(path)
+    return files, links
+# Donwload and read txt file names
+def read_txt_names(sources, out_folder='.cache'):
     # Read the names in the blacklist files into a single list
+    files, links = download_files(sources, 'names.txt', out_folder)
     blacklist = []
-    for _, _, blacklist_file in sources:
+    for blacklist_file in files:
         with open(blacklist_file) as fin:
             for line in fin.readlines():
                 blacklist.append(line.strip())
     # put all the names into a single dataframe and remove duplicates
     blacklist_names = pd.DataFrame(blacklist, columns=['name']).drop_duplicates()
-    return blacklist_names
+    return blacklist_names, links
 
 # Download and read the names in csvs
-def read_csv(sources, out_folder='blacklist_csv'):
-    if os.path.isdir(out_folder) == False:
-        os.mkdir(out_folder)
-    for i, (link, name) in enumerate(sources):
-        path = os.path.join(out_folder, name)
-        if not os.path.isfile(path):
-            urllib.request.urlretrieve(link, path)
-        sources[i] = (link, name, path)
-
+def read_csv(sources, out_folder='.cache'):
+    files, links = download_files(sources, 'targets.simple.csv', out_folder)
     blacklist = []
-    for _, _, blacklist_file in sources:
+    for blacklist_file in files:
         blacklist.append(pd.read_csv(blacklist_file))
     blacklist_df = pd.concat(blacklist).drop_duplicates()
     # Aliases are alternative names of nodes
@@ -149,17 +141,26 @@ def read_csv(sources, out_folder='blacklist_csv'):
                 alias_list.append(a)
     # Add the names and aliase to a single Series
     blacklist_names = pd.concat([blacklist_df['name'], pd.DataFrame(alias_list, columns=['name'])], axis=0).drop_duplicates()
-    return blacklist_names
+    return blacklist_names, links
+USE_TODAY = True
 USE_TXT = True
 USE_CSV = True
+links_used = []
+if USE_TODAY:
+    today = datetime.now().strftime("%Y%m%d")
+    for i in range(len(sources_raw)):
+        sources_raw[i] = (sources_raw[i][0], today)
+print(today)
 if USE_CSV:
-    print(f"Using {len(sources_csv)} CSV sources")
-    blacklist_names_csv = read_csv(sources_csv)
+    print(f"Using {len(sources_raw)} CSV sources")
+    blacklist_names_csv, links = read_csv(sources_raw)
+    links_used+=links
 else:
     blacklist_names_csv = pd.DataFrame([], columns=['name'])
 if USE_TXT:
-    print(f"Using {len(sources_txt)} txt sources")
-    blacklist_names_txt = read_txt_names(sources_txt)
+    print(f"Using {len(sources_raw)} txt sources")
+    blacklist_names_txt, links = read_txt_names(sources_raw)
+    links_used += links
 else:
     blacklist_names_txt = pd.DataFrame([], columns=['name'])
 
@@ -181,7 +182,6 @@ print(f"Blacklisted nodes in addresses: {blacklisted_addresses.shape[0]}")
 
 blacklist_in_offshore = pd.concat(
     [df[['name','node_id']] for df in [blacklisted_entities, blacklisted_intermediaries, blacklisted_officers, blacklisted_others, blacklisted_addresses]], ignore_index=True).drop_duplicates(subset=['node_id'])
-
 # Save the blacklist table
 print(f"Total blacklisted in offshore: {blacklist_in_offshore.shape[0]}")
 # We select the relationships of the panama papers graph
@@ -189,4 +189,11 @@ panama_relationships = relationships[relationships['sourceID'] == 'Panama Papers
 # We select the nodes of the panama papers graph
 panama_nodes = pd.DataFrame(pd.concat([panama_relationships['node_id_start'], panama_relationships['node_id_end']]).unique(), columns=['node_id'])
 print(f"Total blacklisted in Panama Papers: {blacklist_in_offshore.merge(panama_nodes, on='node_id', how='inner').shape[0]}")
-pd.DataFrame(blacklist_in_offshore).to_csv('blacklist.csv', index=False)
+csv_filename = f'{output_file_prefix}_blacklist.csv'
+metadata_filename = f'{output_file_prefix}_metadata.json'
+print(f"CSV file: {csv_filename}, metadata: {metadata_filename}")
+pd.DataFrame(blacklist_in_offshore).to_csv(csv_filename, index=False)
+metadata = {'date': datetime.now().strftime("%Y%m%d"), 'inks': links_used}
+with open(metadata_filename, 'w') as fout:
+    fout.write(json.dumps(metadata, indent=2))
+
