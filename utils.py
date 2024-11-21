@@ -31,6 +31,12 @@ def read_offshore(cache_path):
     intermediaries = pd.read_csv(files['intermediaries'], low_memory=False)
     officers = pd.read_csv(files['officers'], low_memory=False)
     others = pd.read_csv(files['others'], low_memory=False)
+    # Formatting
+    entities['name'] = entities['name'].apply(lambda x: str(x).strip())
+    intermediaries['name'] = intermediaries['name'].apply(lambda x: str(x).strip())
+    officers['name'] = officers['name'].apply(lambda x: str(x).strip())
+    others['name'] = others['name'].apply(lambda x: str(x).strip())
+    addresses['name'] = addresses['name'].apply(lambda x: str(x).strip())
     # This table contains the edges (relationships) in the network
     # The columns `node_start_id` and `node_start_end` contain the 
     # source and destination of each relationship
