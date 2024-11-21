@@ -7,6 +7,12 @@ import zipfile
 from urllib import request
 from sklearn.metrics import roc_auc_score, precision_score, recall_score, confusion_matrix, accuracy_score
 
+def powerset(iterable):
+    from itertools import chain, combinations
+    """Generate the powerset of a given iterable, sorted by subset size."""
+    s = list(iterable)
+    return chain.from_iterable(combinations(s, r) for r in range(len(s) + 1))
+
 def read_offshore(cache_path):
     LINK='https://offshoreleaks-data.icij.org/offshoreleaks/csv/full-oldb.LATEST.zip'
     ZIP_FILE = 'full-oldb.LATEST.zip'
