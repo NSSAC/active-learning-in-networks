@@ -31,7 +31,7 @@ def download_files(sources, file_type, out_folder='.cache'):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             urllib.request.urlretrieve(url, path)
         else:
-            print(f"Found {name}")
+            print(f"Found {path}")
         files.append(path)
     return files, links
 # Donwload and read txt file names
@@ -116,16 +116,16 @@ if __name__=='__main__':
     # The relationships table contains the edges (relationships) 
     sources_raw = [
         ## Consolidated dataset
-        #('sanctions', '20210901'),
+        ('sanctions', '20241119'),
         ## Datasets from Joersti et al.
-        ('un_sc_sanctions', '20210901'),
-        ('ua_sfms_blacklist','20210901'),
-        ('ch_seco_sanctions','20210901'),
-        ('us_ofac_cons','20210901'),
-        ('us_bis_denied','20210901'),
-        ('gb_hmt_sanctions', '20210901'),
-        ('kg_fiu_national', '20210901'),
-        ('eu_fsf', '20210901'),
+        #('un_sc_sanctions', '20210901'),
+        #('ua_sfms_blacklist','20210901'),
+        #('ch_seco_sanctions','20210901'),
+        #('us_ofac_cons','20210901'),
+        #('us_bis_denied','20210901'),
+        #('gb_hmt_sanctions', '20210901'),
+        #('kg_fiu_national', '20210901'),
+        #('eu_fsf', '20210901'),
         ## Additional EU
         #('eu_travel_bans','20210901'),
         #('eu_edes', '20210901'),
@@ -145,7 +145,7 @@ if __name__=='__main__':
         output_file_prefix = sys.argv[1]
     else:
         output_file_prefix = datetime.now().strftime("%Y%m%d")
-    USE_TODAY = True
+    USE_TODAY = False
     USE_TXT = True
     USE_CSV = False
     blacklist_names, links_used = generate_blacklist_from_opensanctions(sources_raw, use_csv=USE_CSV, use_txt=USE_TXT, use_today=USE_TODAY)

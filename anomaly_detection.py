@@ -7,6 +7,7 @@ import time
 
 
 from utils import read_offshore, evaluate_predictions
+from blacklist import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes
 
 from sklearn.svm import OneClassSVM, SVC
 from sklearn.ensemble import RandomForestClassifier
@@ -58,7 +59,12 @@ data_df = centrality_df.copy()
 """
 ## Read the blacklist table
 """
-blacklist = pd.read_csv('blacklist.csv')
+blacklist_names, links_used = generate_blacklist_from_opensanctions([('sanctions', '20241121')], use_csv=False, use_txt=True, use_today=False)
+nodes, relationships = read_offshore('.cache')
+blacklist = apply_blacklist_to_nodes(blacklist_names,list(nodes.values())) 
+print(f"Using {blacklist.shape[0]} blacklisted nodes")
+#blacklist = pd.read_csv('csv_txt_8sources_blacklist.csv')
+#blacklist = pd.read_csv('csv_consol_blacklist.csv')
 blacklist_nodes_set = set(blacklist['node_id'].to_numpy().tolist())
 
 """
@@ -75,8 +81,8 @@ data_df['label'] = data_df['vertex'].apply(lambda x: x in blacklist_nodes_set).a
 We will select the columns in the data table that we want to use in choosing 
 the anomaly
 """
-#features = ['eigenvector_centrality', 'pagerank', 'degree_centrality']
-features = ['degree_centrality']
+features = ['eigenvector_centrality', 'pagerank', 'degree_centrality']
+#features = ['degree_centrality']
 """
 This commented line chooses all the centralities
 features = [col for col in centrality_df.columns if col!= 'vertex']
@@ -199,7 +205,7 @@ def LR_std(X_train, X_test, y_train, y_test):
     # Fit the pipeline to your data
     """
     pipe.fit(X_train, np.ravel(y_train))
-    y_pred = model.predict(X_test)
+    y_pred = pipe.predict(X_test)
     y_prob = pipe.predict_proba(X_test)[:,1]
     return np.ravel(y_prob), y_pred
 scores = []
@@ -223,7 +229,7 @@ for i in range(num_iterations):
     This function must take the train and test data and return a score for each vertex in the 
     test set in [0,1]. The higher the score of a node the more likely it is to be an anomaly
     """
-    y_prob, y_pred = LR(X_train, X_test, y_train, y_test)
+    y_prob, y_pred = LR_std(X_train, X_test, y_train, y_test)
     """
     Evaluation: this function will determine how close anomalies are to the top of the ranking.
     A score of 1 means your model puts all the anomalies at the top.
