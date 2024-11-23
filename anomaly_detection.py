@@ -55,7 +55,6 @@ data_df['label'] = data_df['vertex'].apply(lambda x: x in blacklist_nodes_set).a
 We will select the columns in the data table that we want to use in choosing 
 the anomaly
 """
-features = ['eigenvector_centrality', 'pagerank', 'degree_centrality']
 #features = ['degree_centrality']
 """
 This commented line chooses all the centralities
@@ -231,7 +230,7 @@ def LR_std(X_train, X_test, y_train, y_test):
     y_pred = pipe.predict(X_test)
     y_prob = pipe.predict_proba(X_test)[:,1]
     return np.ravel(y_prob), y_pred
-scores = []
+features = ['eigenvector_centrality', 'pagerank', 'degree_centrality', 'betweenness_centrality']
 """
 The portion of data we will use a test set
 """
@@ -243,6 +242,7 @@ num_iterations = 5
 """
 Seed for the RNG
 """
+seed=47
 """
 this is the column that contains tha label (anomaly or not) of each vertex 
 """
@@ -252,16 +252,15 @@ import sys
 if len(sys.argv) < 2:
     print("Pass the output file path as the last parameter")
 output_file = sys.argv[1]
-seed=47
 for method_name, method in [
-        ('ranking', direct_softmax),
-        ('reverse_ranking', direct_softmax_inv),
-        ('LR', LR),
-        ('LR_std', LR_std),
-        ('SVM', SVM),
-        ('SVM_std', SVM_std),
-        ('RF', RF),
-        ('RF_std', RF_std),
+        #('ranking', direct_softmax),
+        #('reverse_ranking', direct_softmax_inv),
+        #('LR', LR),
+        #('LR_std', LR_std),
+        #('SVM', SVM),
+        #('SVM_std', SVM_std),
+        #('RF', RF),
+        #('RF_std', RF_std),
         ('OSVM', OSVM),
         ('OSVM_std', OSVM_std),
         ]:
@@ -301,21 +300,13 @@ for method_name, method in [
             #for k in np.arange(1000, int(y_test.shape[0]/10),1000) :
             #    recall_at_k = eval_recall_at_k(label=y_test, score=X_test_score, k=k)
             #    print(f"Recall at {k}: {recall_at_k.item()}")
-            #scores.append(aucroc)
             stats.append(evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob))
         stats = {key: np.mean([d[key] for d in stats]) for key in stats[0].keys()}
         print(f"{method_name}: {stats['aucroc']}")
         with open(output_file, 'a') as fout:
-            fout.write(json.dumps({**stats, **{'method':method_name, 'features':sub_features}}) +'\n')
+            fout.write(json.dumps({**stats, **{'method':method_name, 'features':sub_features, 'num_iterations': num_iterations}}) +'\n')
         #for key, value in stats.items():
         #    print(f"{key}: {float(value):.3f}")
-
-        """
-        # Print the average score for all train/test splits
-        """
-        #print(f"Average AUC ROC score: {np.mean(scores)}")
-            
-        #labels = model.predict(feature_df)
 
 
 # %%
