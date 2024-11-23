@@ -98,7 +98,7 @@ This will make lower scores more likely to be anomlaies
 def direct_softmax_inv(X_train, X_test, y_train, y_test):
     if X_test.ndim > 1 & X_test.shape[1] != 1:
         raise ValueError(f"Direct softmax scoring expects a single score per sample. Given test samples have {X_test.shape[1]} features")
-    y_prob = sc.special.softmax(X_test[X_test.columns[0]])
+    y_prob = 1 - sc.special.softmax(X_test[X_test.columns[0]])
     y_pred = X_test[X_test.columns[0]]>0.5
     return y_prob, y_pred
 """
