@@ -253,7 +253,7 @@ if len(sys.argv) < 2:
     print("Pass the output file path as the last parameter")
 output_file = sys.argv[1]
 for method_name, method in [
-        #('ranking', direct_softmax),
+        ('ranking', direct_softmax),
         #('reverse_ranking', direct_softmax_inv),
         #('LR', LR),
         #('LR_std', LR_std),
@@ -261,8 +261,8 @@ for method_name, method in [
         #('SVM_std', SVM_std),
         #('RF', RF),
         #('RF_std', RF_std),
-        ('OSVM', OSVM),
-        ('OSVM_std', OSVM_std),
+        #('OSVM', OSVM),
+        #('OSVM_std', OSVM_std),
         ]:
     for sub_features in powerset(features):
         if len(sub_features) < 1:
