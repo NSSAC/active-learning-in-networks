@@ -12,6 +12,7 @@ import networkx as nx
 import time
 import os
 import sys
+import regex as re
 
 
 opensanctions_URL = 'https://data.opensanctions.org/datasets'
@@ -34,6 +35,15 @@ def download_files(sources, file_type, out_folder='.cache'):
             print(f"Found {path}")
         files.append(path)
     return files, links
+def extract_subtext(text, left_side, right_side):
+    query = fr'{left_side}(.*?){right_side}'
+    # Use regex to extract all quoted substrings
+    quoted_parts = re.findall(query, text)
+    # Replace quoted substrings in the original text with placeholders
+    remaining_text = re.sub(query, '', text)
+    # Strip excess whitespace from remaining text
+    remaining_text = remaining_text.strip()
+    return quoted_parts, remaining_text
 # Donwload and read txt file names
 def read_txt_names(sources, out_folder='.cache'):
     # Read the names in the blacklist files into a single list
@@ -42,7 +52,13 @@ def read_txt_names(sources, out_folder='.cache'):
     for blacklist_file in files:
         with open(blacklist_file) as fin:
             for line in fin.readlines():
-                blacklist.append(line.strip())
+                for sep in [';']:
+                    for word in line.strip().split(sep):
+                        blacklist.append(word)
+                        #for left, right in [('"', '"'), ('\(', '\)'), ("'", "'"), ('{', '}'), ('[', ']')]:
+                        #    quoted, remaining = extract_subtext(word, left, right)
+                        #    blacklist+=quoted
+                        #    blacklist+=remaining
     # put all the names into a single dataframe and remove duplicates
     blacklist_names = pd.DataFrame(blacklist, columns=['name']).drop_duplicates()
     return blacklist_names, links
@@ -99,14 +115,38 @@ def generate_blacklist_from_opensanctions(sources_and_dates, use_today, use_txt,
     blacklist_names = pd.concat([blacklist_names_csv, blacklist_names_txt]).drop_duplicates()
     return blacklist_names, links_used
 
-def apply_blacklist_to_nodes(blacklist_names, node_sets):
+def clean_text(text):
+    # Use Unicode property for letters (\p{L}) and numbers (\p{N})
+    return re.sub(r'[^\p{L}\p{N}\p{M}]', '', text, flags=re.UNICODE).strip()
+def apply_blacklist_to_nodes(blacklist_names, node_sets, uniform_case, remove_specials):
     blacklisted_nodes = []
+    if uniform_case or remove_specials:
+        for i in range(len(node_sets)):
+            node_sets[i] = node_sets[i].copy()
+            node_sets[i]['orig_name'] = node_sets[i]['name']
+            if uniform_case:
+                node_sets[i]['name'] = node_sets[i]['name'].str.lower()
+            if remove_specials:
+                node_sets[i]['name'] = node_sets[i]['name'].apply(clean_text)
+            node_sets[i] = node_sets[i][node_sets[i]['name'].str.strip() != '']
+        blacklist_names = blacklist_names.copy()
+        blacklist_names['orig_name'] = blacklist_names['name']
+        if uniform_case:
+            blacklist_names['name'] = blacklist_names['name'].str.lower()
+        if remove_specials:
+            blacklist_names['name'] = blacklist_names['name'].apply(clean_text)
+        blacklist_names = blacklist_names[blacklist_names['name'].str.strip() != '']
     for node_set in node_sets:
-        blacklisted_nodes.append(node_set.merge(blacklist_names, on='name', how='inner'))
+        blacklisted_nodes.append(node_set.merge(blacklist_names, on='name', how='inner', suffixes=('_bl', '_ns')))
     # For each table of nodes in offshore, find the names that occur in the 
     # opensanctions databases
+    if uniform_case or remove_specials:
+        for bn in blacklisted_nodes:
+            bn['matched_string'] = bn['name']
+            bn['name'] = bn['orig_name_ns']
+            bn['name_bl'] = bn['orig_name_bl']
     blacklist_total = pd.concat(
-        [df[['name','node_id']] for df in blacklisted_nodes], ignore_index=True).drop_duplicates(subset=['node_id'])
+        [df[['name', 'name_bl','node_id', 'matched_string']] for df in blacklisted_nodes], ignore_index=True).drop_duplicates(subset=['node_id'])
     return blacklist_total
 
 if __name__=='__main__':
@@ -145,13 +185,16 @@ if __name__=='__main__':
         output_file_prefix = sys.argv[1]
     else:
         output_file_prefix = datetime.now().strftime("%Y%m%d")
-    USE_TODAY = False
+    USE_TODAY = True
     USE_TXT = True
     USE_CSV = False
     blacklist_names, links_used = generate_blacklist_from_opensanctions(sources_raw, use_csv=USE_CSV, use_txt=USE_TXT, use_today=USE_TODAY)
-    blacklisted_nodes = apply_blacklist_to_nodes(blacklist_names, [addresses, entities, intermediaries, officers, others]) 
+    blacklisted_nodes = apply_blacklist_to_nodes(blacklist_names, [addresses, entities, intermediaries, officers, others], uniform_case=True, remove_specials=True) 
     print(f"Total blacklisted nodes: {blacklisted_nodes.shape[0]}")
     # Save the blacklist table
+    panama_relationships = relationships[relationships['sourceID'] == 'Panama Papers']
+    panama_nodes = pd.DataFrame(pd.concat([panama_relationships['node_id_start'], panama_relationships['node_id_end']]).unique(), columns=['node_id'])
+    print(f"Total blacklisted nodes in PP: {panama_nodes.merge(blacklisted_nodes, on='node_id').shape[0]}")
     csv_filename = f'{output_file_prefix}_blacklist.csv'
     metadata_filename = f'{output_file_prefix}_metadata.json'
     print(f"CSV file: {csv_filename}, metadata: {metadata_filename}")
