@@ -98,7 +98,7 @@ def generate_blacklist_from_opensanctions(sources_and_dates, use_today, use_txt,
         print("Using today")
         today = datetime.now().strftime("%Y%m%d")
         for i in range(len(sources_and_dates)):
-            sources_raw[i] = (sources_raw[i][0], today)
+            sources_and_dates[i] = (sources_and_dates[i][0], today)
     print(f"Using {len(sources_and_dates)} sources")
     links_used = []
     if use_csv:

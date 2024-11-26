@@ -5,10 +5,10 @@ import networkx as nx
 import scipy as sc
 import time
 import json
+import sys
 
 
-from utils import read_offshore, evaluate_predictions, powerset
-from blacklist import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes
+from utils import read_offshore, evaluate_predictions, powerset, generate_blacklist_from_config
 
 from sklearn.svm import OneClassSVM, SVC
 from sklearn.ensemble import RandomForestClassifier, IsolationForest
@@ -33,12 +33,7 @@ data_df = centrality_df.copy()
 """
 ## Read the blacklist table
 """
-blacklist_names, links_used = generate_blacklist_from_opensanctions([('sanctions', '20241121')], use_csv=False, use_txt=True, use_today=False)
-nodes, relationships = read_offshore('.cache')
-blacklist = apply_blacklist_to_nodes(blacklist_names,list(nodes.values())) 
-print(f"Using {blacklist.shape[0]} blacklisted nodes")
-#blacklist = pd.read_csv('csv_txt_8sources_blacklist.csv')
-#blacklist = pd.read_csv('csv_consol_blacklist.csv')
+blacklist = generate_blacklist_from_config(sys.argv[1], format='json')
 blacklist_nodes_set = set(blacklist['node_id'].to_numpy().tolist())
 
 """
@@ -265,12 +260,11 @@ this is the column that contains tha label (anomaly or not) of each vertex
 """
 labels = ['label'] 
 
-import sys
-if len(sys.argv) < 2:
+if len(sys.argv) < 3:
     print("Pass the output file path as the last parameter")
-output_file = sys.argv[1]
+output_file = sys.argv[2]
 for method_name, method in [
-        #('ranking', direct_softmax),
+        ('ranking', direct_softmax),
         #('reverse_ranking', direct_softmax_inv),
         #('LR', LR),
         #('LR_std', LR_std),
@@ -280,7 +274,7 @@ for method_name, method in [
         #('RF_std', RF_std),
         #('IsolationForest', isolation_forest_method),
         #('OSVM', OSVM),
-        ('OSVM_std', OSVM_std),
+        #('OSVM_std', OSVM_std),
         ]:
     for sub_features in powerset(features):
         if len(sub_features) < 1:

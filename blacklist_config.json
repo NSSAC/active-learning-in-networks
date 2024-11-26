@@ -1,0 +1,10 @@
+{
+	"datasets": [
+		["sanctions", "20241121"]
+	],
+	"uniform_case": true,
+	"use_txt": true,
+	"use_csv": false,
+	"use_today": false,
+	"remove_specials": true
+}
