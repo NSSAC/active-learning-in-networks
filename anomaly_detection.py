@@ -11,7 +11,7 @@ from utils import read_offshore, evaluate_predictions, powerset
 from blacklist import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes
 
 from sklearn.svm import OneClassSVM, SVC
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import RandomForestClassifier, IsolationForest
 from sklearn.model_selection import train_test_split, cross_val_score
 from sklearn.metrics import roc_auc_score, confusion_matrix
 from sklearn.linear_model import LogisticRegression
@@ -136,14 +136,31 @@ def RF_std(X_train, X_test, y_train, y_test):
     y_prob = pipe.predict_proba(X_test)[:,1]
     return y_prob, y_pred
 
+def isolation_forest_method(X_train, X_test, y_train, y_test):
+    """
+    Train an Isolation Forest model on the training data and use it for anomaly detection
+    """
+    scaler = StandardScaler()
+    X_train_scaled = scaler.fit_transform(X_train) 
+    X_test_scaled = scaler.transform(X_test) 
 
+    contamination = float(y_train.mean().iloc[0]) # Proportion of anomalies in the training data
+
+    model = IsolationForest(contamination)
+    model.fit(X_train_scaled)
+
+    y_scores = model.decision_function(X_test_scaled)
+    y_pred = model.predict(X_test_scaled)
+    y_pred = np.where(y_pred == -1, 1, 0)
+
+    return y_scores, y_pred
 
 """
 O-SVM
 """
 def OSVM(X_train, X_test, y_train, y_test):
     model = OneClassSVM()
-    model = model.fit(np.concat([X_train, X_test], axis=0))
+    model = model.fit(np.concatenate([X_train, X_test], axis=0))
     y_pred = model.predict(X_test)
     #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
     y_prob = model.score_samples(X_test)
@@ -163,7 +180,7 @@ def OSVM_std(X_train, X_test, y_train, y_test):
     """
     # Fit the pipeline to your data
     """
-    pipe.fit(np.concat([X_train, X_test], axis=0))
+    pipe.fit(np.concatenate([X_train, X_test], axis=0))
     y_pred = pipe.predict(X_test)
     #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
     y_prob = pipe.score_samples(X_test)
@@ -253,7 +270,7 @@ if len(sys.argv) < 2:
     print("Pass the output file path as the last parameter")
 output_file = sys.argv[1]
 for method_name, method in [
-        ('ranking', direct_softmax),
+        #('ranking', direct_softmax),
         #('reverse_ranking', direct_softmax_inv),
         #('LR', LR),
         #('LR_std', LR_std),
@@ -261,8 +278,9 @@ for method_name, method in [
         #('SVM_std', SVM_std),
         #('RF', RF),
         #('RF_std', RF_std),
+        #('IsolationForest', isolation_forest_method),
         #('OSVM', OSVM),
-        #('OSVM_std', OSVM_std),
+        ('OSVM_std', OSVM_std),
         ]:
     for sub_features in powerset(features):
         if len(sub_features) < 1:
@@ -280,6 +298,13 @@ for method_name, method in [
         labels_df = data_df[labels]
 
         random_state = np.random.RandomState(seed)
+
+        K = 5000  # Change this to adjust the range you're evaluating
+
+        success_count = 0  # To count successful iterations where an anomaly is in the top K
+        precision_list = []  # To store precision at K for each iteration
+        recall_list = []  # To store recall at K for each iteration
+
         for i in range(num_iterations):
             """
             Split the data into train and test. Data is balanced -- the same proportion of anomalies
@@ -301,6 +326,35 @@ for method_name, method in [
             #    recall_at_k = eval_recall_at_k(label=y_test, score=X_test_score, k=k)
             #    print(f"Recall at {k}: {recall_at_k.item()}")
             stats.append(evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob))
+
+            # Extract top 10 nodes for the test set
+            X_test = X_test.copy()  # Ensure we don't modify the original test data
+            X_test['score'] = y_prob  # Add the anomaly scores
+            X_test['label'] = y_test.values  # Add the labels
+            top_k = X_test.sort_values(by='score', ascending=False).head(K)
+
+            if top_k['label'].sum() > 0:  # Sum > 0 indicates at least one anomaly in top K
+                success_count += 1
+
+            # Calculate Precision@K and Recall@K
+            precision_at_k = top_k['label'].sum() / K
+            recall_at_k = top_k['label'].sum() / y_test.values.sum()  # Convert y_test to numpy for sum
+            precision_list.append(precision_at_k)
+            recall_list.append(recall_at_k)
+
+            # Print metrics for the current iteration
+            print(f"Iteration {i + 1}:")
+            print(f"Precision@{K}: {precision_at_k:.3f}")
+            print(f"Recall@{K}: {recall_at_k:.3f}")
+
+        success_rate = success_count / num_iterations  # Success Rate: % of iterations with anomaly in top K
+        avg_precision = np.mean(precision_list)  # Average Precision@K across iterations
+        avg_recall = np.mean(recall_list)  # Average Recall@K across iterations
+
+        print(f"Success Rate (Anomaly in Top {K}): {success_rate * 100:.2f}%")
+        print(f"Average Precision@{K}: {avg_precision:.3f}")
+        print(f"Average Recall@{K}: {avg_recall:.3f}")
+        
         stats = {key: np.mean([d[key] for d in stats]) for key in stats[0].keys()}
         print(f"{method_name}: {stats['aucroc']}")
         with open(output_file, 'a') as fout:
