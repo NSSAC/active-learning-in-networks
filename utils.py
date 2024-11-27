@@ -3,9 +3,31 @@ import pandas as pd
 import numpy as np
 import networkx as nx
 import os
+import json
 import zipfile
 from urllib import request
 from sklearn.metrics import roc_auc_score, precision_score, recall_score, confusion_matrix, accuracy_score
+
+from blacklist import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes
+
+def generate_blacklist_from_config(file_path, format='json'):
+    if format == 'json':
+        with open(file_path, 'r', encoding='utf-8') as fin:
+            config = json.loads(fin.read())
+    else:
+        raise ValueError(f"generate_blacklist_from_opensanctions does not support {format}")
+    datasets = config['datasets']
+    uniform_case = config['uniform_case']
+    use_txt = config['use_txt']
+    use_csv = config['use_csv']
+    use_today = config['use_today']
+    uniform_case = config['uniform_case']
+    remove_specials = config['remove_specials']
+    blacklist_names, links_used = generate_blacklist_from_opensanctions(datasets, use_csv=use_csv, use_txt=use_txt, use_today=use_today)
+    nodes, relationships = read_offshore('.cache')
+    blacklist = apply_blacklist_to_nodes(blacklist_names,list(nodes.values()), uniform_case=uniform_case, remove_specials=remove_specials) 
+    print(f"Using {blacklist.shape[0]} blacklisted nodes", flush=True)
+    return blacklist
 
 def powerset(iterable):
     from itertools import chain, combinations
@@ -89,7 +111,7 @@ def evaluate_predictions(y_true, y_score, y_prob, y_pred):
         recall_at_k = top_k_recall(y_true=y_true, y_prob=y_prob, k=k)
         stats[f'recall_at_{k}'] = recall_at_k
     for label, (true, pred, prob) in [('anom', (y_true, y_pred, y_prob)), ('nonanon', (inv_y_true, inv_y_pred, inv_y_prob))]:
-        stats[f'{label}_precision'] = precision_score(y_true=true, y_pred=pred)
+        stats[f'{label}_precision'] = precision_score(y_true=true, y_pred=pred, zero_division=0)
         stats[f'{label}_recall'] = recall_score(y_true=true, y_pred=pred)
 
         tn, fp, fn, tp = confusion_matrix(y_true=true, y_pred=pred).ravel()
