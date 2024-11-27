@@ -327,22 +327,21 @@ for method_name, method in [
             #    print(f"Recall at {k}: {recall_at_k.item()}")
             stats.append(evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob))
 
-            # Extract top 10 nodes for the test set
-            X_test = X_test.copy()  # Ensure we don't modify the original test data
-            X_test['score'] = y_prob  # Add the anomaly scores
-            X_test['label'] = y_test.values  # Add the labels
+            # Extract top K nodes for the test set
+            X_test = X_test.copy() 
+            X_test['score'] = y_prob 
+            X_test['label'] = y_test.values
             top_k = X_test.sort_values(by='score', ascending=False).head(K)
 
-            if top_k['label'].sum() > 0:  # Sum > 0 indicates at least one anomaly in top K
+            if top_k['label'].sum() > 0:
                 success_count += 1
 
             # Calculate Precision@K and Recall@K
             precision_at_k = top_k['label'].sum() / K
-            recall_at_k = top_k['label'].sum() / y_test.values.sum()  # Convert y_test to numpy for sum
+            recall_at_k = top_k['label'].sum() / y_test.values.sum() 
             precision_list.append(precision_at_k)
             recall_list.append(recall_at_k)
 
-            # Print metrics for the current iteration
             print(f"Iteration {i + 1}:")
             print(f"Precision@{K}: {precision_at_k:.3f}")
             print(f"Recall@{K}: {recall_at_k:.3f}")
@@ -358,7 +357,13 @@ for method_name, method in [
         stats = {key: np.mean([d[key] for d in stats]) for key in stats[0].keys()}
         print(f"{method_name}: {stats['aucroc']}")
         with open(output_file, 'a') as fout:
-            fout.write(json.dumps({**stats, **{'method':method_name, 'features':sub_features, 'num_iterations': num_iterations}}) +'\n')
+            fout.write(json.dumps({
+                **stats,
+                'method': method_name,
+                'num_iterations': num_iterations
+                'features_used': sub_features,
+            }) + '\n')
+
         #for key, value in stats.items():
         #    print(f"{key}: {float(value):.3f}")
 
