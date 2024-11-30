@@ -141,8 +141,8 @@ def isolation_forest_method(X_train, X_test, y_train, y_test):
 
     contamination = float(y_train.mean().iloc[0]) # Proportion of anomalies in the training data
 
-    model = IsolationForest(contamination)
-    model.fit(X_train_scaled)
+    model = IsolationForest(contamination=contamination)
+    model.fit(np.concatenate([X_train_scaled, X_test_scaled],axis = 0))
 
     y_scores = model.decision_function(X_test_scaled)
     y_pred = model.predict(X_test_scaled)
@@ -264,7 +264,7 @@ if len(sys.argv) < 3:
     print("Pass the output file path as the last parameter")
 output_file = sys.argv[2]
 for method_name, method in [
-        ('ranking', direct_softmax),
+        #('ranking', direct_softmax),
         #('reverse_ranking', direct_softmax_inv),
         #('LR', LR),
         #('LR_std', LR_std),
@@ -354,7 +354,7 @@ for method_name, method in [
             fout.write(json.dumps({
                 **stats,
                 'method': method_name,
-                'num_iterations': num_iterations
+                'num_iterations': num_iterations,
                 'features_used': sub_features,
             }) + '\n')
 
