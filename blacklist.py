@@ -156,7 +156,7 @@ if __name__=='__main__':
     # The relationships table contains the edges (relationships) 
     sources_raw = [
         ## Consolidated dataset
-        ('sanctions', '20241119'),
+        ('sanctions', '20241121'),
         ## Datasets from Joersti et al.
         #('un_sc_sanctions', '20210901'),
         #('ua_sfms_blacklist','20210901'),
@@ -185,10 +185,12 @@ if __name__=='__main__':
         output_file_prefix = sys.argv[1]
     else:
         output_file_prefix = datetime.now().strftime("%Y%m%d")
-    USE_TODAY = True
-    USE_TXT = True
-    USE_CSV = False
-    blacklist_names, links_used = generate_blacklist_from_opensanctions(sources_raw, use_csv=USE_CSV, use_txt=USE_TXT, use_today=USE_TODAY)
+    use_today = False
+    use_txt = True
+    use_csv = False
+    uniform_case=True
+    remove_specials=True
+    blacklist_names, links_used = generate_blacklist_from_opensanctions(sources_raw, use_csv=use_csv, use_txt=use_txt, use_today=use_today)
     blacklisted_nodes = apply_blacklist_to_nodes(blacklist_names, [addresses, entities, intermediaries, officers, others], uniform_case=True, remove_specials=True) 
     print(f"Total blacklisted nodes: {blacklisted_nodes.shape[0]}")
     # Save the blacklist table
