@@ -4,11 +4,11 @@ from utils import read_offshore
 import pandas as pd
 import sys
 import numpy as np
+import matplotlib.pyplot as plt
 
+# Read data
 node_files, relationships = read_offshore('.cache')
 
-# The relationships table contains the edges (relationships) in the network.
-# Each one of these files contains a table of information about a type of node.
 addresses = node_files.get('addresses', pd.DataFrame())
 entities = node_files.get('entities', pd.DataFrame())
 intermediaries = node_files.get('intermediaries', pd.DataFrame())
@@ -40,10 +40,8 @@ for node_type, df in node_files.items():
         print(f"No data found for node type '{node_type}'. Skipping.")
         continue
     
-    # Ensure 'node_id' is of type string and stripped of whitespace
     if 'node_id' in df.columns:
         df['node_id'] = df['node_id'].astype(str).str.strip()
-        # Find rows where 'node_id' matches any of the top-K 'vertex' values
         matched = df[df['node_id'].isin(vertices)]
         if not matched.empty:
             matched_nodes.append(matched)
@@ -60,67 +58,91 @@ else:
     print("\nNo matching nodes found in any node type files.")
     merged_data = pd.DataFrame()
 
-missing_nodes = topk_data[~topk_data['vertex'].astype(str).str.strip().isin(merged_data['node_id'].astype(str).str.strip())] if not merged_data.empty else topk_data
+# Handle missing nodes
+missing_nodes = topk_data[~topk_data['vertex'].astype(str).str.strip().isin(
+    merged_data['node_id'].astype(str).str.strip())] if not merged_data.empty else topk_data
 
 if not missing_nodes.empty:
     print(f"\nWarning: {missing_nodes.shape[0]} node(s) in top-K have no corresponding node data.")
     print("List of Missing Nodes:")
     print(missing_nodes[['vertex']])
     
-    # Add these missing nodes as unknown
     unknown_data = missing_nodes.copy()
     unknown_data = unknown_data.rename(columns={'vertex': 'node_id'})
     unknown_data['node_type'] = 'unknown'
-    # Add any other necessary columns with NaN or default values
     merged_data = pd.concat([merged_data, unknown_data], ignore_index=True)
 else:
     print("\nAll top-K nodes have corresponding node data.")
 
+topk_data = topk_data.rename(columns={'vertex': 'node_id'})
+merged_data['node_id'] = merged_data['node_id'].astype(str)
+topk_data['node_id'] = topk_data['node_id'].astype(str)
+
 output_file = 'topk_full_data.csv'
+
 try:
+    merged_data = merged_data.merge(topk_data[['node_id', 'score']], on='node_id', how='left')
     merged_data.to_csv(output_file, index=False)
     print(f"\nMerged data successfully saved to '{output_file}'.")
 except Exception as e:
-    print(f"Error saving merged data to '{output_file}': {e}")
+    print(f"Error merging or saving data: {e}")
     sys.exit(1)
 
-
+# Year-based analysis
 if 'incorporation_date' in merged_data.columns:
-    # Parse the incorporation_date
-    # Format from snippet: 25-APR-2005
-    # We assume DD-MMM-YYYY format
     merged_data['incorporation_date'] = pd.to_datetime(
-        merged_data['incorporation_date'], 
-        format='%d-%b-%Y', 
-        errors='coerce'
+        merged_data['incorporation_date'], format='%d-%b-%Y', errors='coerce'
     )
-    
-    # Create a year column (if incorporation_date parsed successfully)
     merged_data['year'] = merged_data['incorporation_date'].dt.year
+    merged_data = merged_data.dropna(subset=['year'])
     
-    # Some rows might be NaT (not a time), we drop them or they won't have a year
-    # Create a decade column: decade = floor(year/10)*10
-    merged_data['decade'] = (merged_data['year'] // 10) * 10
+    yearly_topk = {}
+    unique_years = sorted(merged_data['year'].dropna().unique())
+    K = 100
     
-    # Filter topk nodes again for convenience
-    topk_nodes = topk_data['vertex'].astype(str).str.strip().tolist()
+    if len(unique_years) == 0:
+        print("\nNo valid year data available for year-based slicing.")
+        sys.exit(0)
     
-    # Identify available decades
-    available_decades = merged_data['decade'].dropna().unique()
-    available_decades = np.sort(available_decades[~np.isnan(available_decades)])
+    for year in unique_years:
+        yearly_data = merged_data[merged_data['year'] == year]
+        yearly_data_sorted = yearly_data.sort_values(by='score', ascending=False)
+        topk_year = yearly_data_sorted['node_id'].head(K).tolist()
+        yearly_topk[year] = topk_year
+        print(f"Year {year}: {len(topk_year)} top-K nodes identified.")
     
-    if len(available_decades) == 0:
-        print("\nNo valid incorporation_date data available for decade-based slicing.")
+    yearly_output_file = "yearly_topk_nodes.csv"
+    yearly_topk_df = pd.DataFrame.from_dict(yearly_topk, orient='index').transpose()
+    yearly_topk_df.to_csv(yearly_output_file, index=False)
+    print(f"\nYearly top-K nodes saved to '{yearly_output_file}'.")
+
+    jaccard_values = []
+    jaccard_years = []
+    
+    if len(unique_years) > 1:
+        for i in range(len(unique_years)-1):
+            y1 = unique_years[i]
+            y2 = unique_years[i+1]
+            set_y1 = set(yearly_topk[y1])
+            set_y2 = set(yearly_topk[y2])
+            intersection = set_y1.intersection(set_y2)
+            union = set_y1.union(set_y2)
+            jaccard = len(intersection) / len(union) if len(union) > 0 else 0.0
+            jaccard_values.append(jaccard)
+            jaccard_years.append((y1, y2))
+            print(f"Jaccard similarity between {y1} and {y2}: {jaccard:.4f}")
+        
+        x_labels = [f"{pair[0]}-{pair[1]}" for pair in jaccard_years]
+        plt.figure(figsize=(8, 4))
+        plt.plot(x_labels, jaccard_values, marker='o')
+        plt.title("Jaccard Similarity of Top-K Nodes Between Consecutive Years")
+        plt.xlabel("Year Pair")
+        plt.ylabel("Jaccard Similarity")
+        plt.grid(True)
+        plt.tight_layout()
+        plt.savefig("yearly_jaccard_plot.png")
+        print("\nJaccard similarity plot saved to 'yearly_jaccard_plot.png'.")
     else:
-        print("\nTop-K Nodes by Decade:")
-        for dec in available_decades:
-            # Filter merged_data for this decade
-            subset = merged_data[merged_data['decade'] == dec]
-            topk_in_decade = subset[subset['node_id'].isin(topk_nodes)]
-            print(f"Decade {int(dec)}s:")
-            if topk_in_decade.empty:
-                print("  No top-K nodes found in this decade.")
-            else:
-                print(f"  {topk_in_decade['node_id'].unique()}")
+        print("\nOnly one year of data available, cannot compute Jaccard similarity across years.")
 else:
-    print("\nNo 'incorporation_date' column found. Cannot slice by decade.")
+    print("\nNo 'incorporation_date' column found. Cannot perform year-based analysis.")

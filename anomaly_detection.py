@@ -275,7 +275,7 @@ for method_name, method in [
         #('LR_std', LR_std),
         #('SVM', SVM),
         #('SVM_std', SVM_std),
-        #('RF', RF),
+        ('RF', RF),
         #('RF_std', RF_std),
         #('IsolationForest', isolation_forest_method),
         #('OSVM', OSVM),
