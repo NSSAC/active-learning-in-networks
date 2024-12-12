@@ -1,12 +1,25 @@
-from utils import read_offshore
+from utils import read_offshore, SOURCES_PREFIX
+from collections import defaultdict
 import pandas as pd
 import numpy as np
 import networkx as nx
 import cugraph
 import time
+import argparse
+parser = argparse.ArgumentParser(description='Description of your program')
+parser.add_argument('--source', help='The leak source in ICIJ', required=True)
+parser.add_argument('--output', help='Path to output file', required=True)
+
+args = parser.parse_args()
+source = args.source
+if source not in SOURCES_PREFIX:
+    raise ValueError("Pass one of the sources:", SOURCES_PREFIX)
+output=args.output
+
+# Access the arguments
 
 # Read the offshore dataset
-node_files, relationships = read_offshore('.cache')
+node_files, relationships = read_offshore('.cache', process_edges=True)
 # The relationships table contains the edges (relationships) 
 # in the network The columns `node_start_id` and `node_start_end` 
 # contain the source and destination of each relationship
@@ -20,19 +33,17 @@ officers = node_files['officers']
 others = node_files['others']
 
 
-# We select the relationships of the panama papers graph
-panama_relationships = relationships[relationships['sourceID'] == 'Panama Papers']
-# We select the nodes of the panama papers graph
-panama_nodes = pd.concat([panama_relationships['node_id_start'], panama_relationships['node_id_end']]).unique()
+source_relationships = relationships[relationships['sourceID'].str.startswith(source.strip())]
 
 
-#graph = panama_relationships.head(n=1000)
-graph = panama_relationships
+#graph = source_relationships.head(n=1000)
+graph = source_relationships
 
 # Convert the graph into cuGraph format which allows us to use the GPU
 # to calculate their centralities
 G = cugraph.Graph(directed=True)
-G.from_pandas_edgelist(graph, source='node_id_start', destination='node_id_end')
+G.from_pandas_edgelist(graph, source='node_id_end', destination='node_id_start')
+print(f"Selected source: {source}, #Nodes: {G.number_of_nodes()}, #Edges: {G.number_of_edges()}")
 
 
 # Centrality calculations
@@ -66,7 +77,7 @@ centrality_df = pd.concat(centralities, axis=1, sort=False).reset_index()
 # Save the centralities to a file
 # The first column 'vertex' contains the vertex ID, and the
 # rest of the columns are centralities
-centrality_df.to_csv('centralities.csv')
+centrality_df.to_csv(output)
 
 
 

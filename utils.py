@@ -1,3 +1,4 @@
+import pdb
 import torch
 import pandas as pd
 import numpy as np
@@ -10,6 +11,14 @@ from sklearn.metrics import roc_auc_score, precision_score, recall_score, confus
 
 from blacklist import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes
 
+SOURCES_PREFIX=['Bahamas Leaks', 'Offshore Leaks', 'Panama Papers', 'Pandora Papers', 'Paradise Papers']
+def get_shortened_source(source):
+    if isinstance(source, float):
+        return source
+    for prefix in SOURCES_PREFIX:
+        if source.startswith(prefix):
+            return prefix
+    return source
 def generate_blacklist_from_config(file_path, format='json'):
     if format == 'json':
         with open(file_path, 'r', encoding='utf-8') as fin:
@@ -33,9 +42,17 @@ def powerset(iterable):
     from itertools import chain, combinations
     """Generate the powerset of a given iterable, sorted by subset size."""
     s = list(iterable)
-    return chain.from_iterable(combinations(s, r) for r in range(len(s) + 1))
+    return [list(x) for x in chain.from_iterable(combinations(s, r) for r in range(len(s) + 1))]
 
-def read_offshore(cache_path):
+def read_offshore(cache_path, process_edges=True):
+    """
+    if process_edges is true performs the following:
+        - Add to each relationship the sourceID of the start and end nodes as start_sourceID and end_sourceID
+        - Fills nan sourceID values of relationships with start_sourceID
+        - For every relationship where the start_sourceID end_sourceID don't match, if the rel_type of said 
+          relationship does not contain 'same' or 'similar', adds a duplicate edge where sourceID of that edge
+          is the other sourceID (of the other end of the relationship)
+    """
     LINK='https://offshoreleaks-data.icij.org/offshoreleaks/csv/full-oldb.LATEST.zip'
     ZIP_FILE = 'full-oldb.LATEST.zip'
     def add_path(file):
@@ -68,8 +85,27 @@ def read_offshore(cache_path):
     # This table contains the edges (relationships) in the network
     # The columns `node_start_id` and `node_start_end` contain the 
     # source and destination of each relationship
+    node_dfs =  {'addresses': addresses, 'entities': entities, 'intermediaries': intermediaries, 'officers': officers, 'others': others}
     relationships = pd.read_csv(files['relationships'], low_memory=False)
-    return {'addresses': addresses, 'entities': entities, 'intermediaries': intermediaries, 'officers': officers, 'others': others}, relationships
+    relationships = relationships.drop_duplicates(ignore_index=True)
+    if process_edges:
+        pdb.set_trace()
+        all_nodes = pd.concat(list(node_dfs.values()), axis=0).drop_duplicates()
+        relationships = relationships.merge(all_nodes[['node_id','sourceID']].rename(columns={'sourceID':'start_sourceID'}), left_on='node_id_start', right_on='node_id', how='left').drop(labels=['node_id'], axis=1)
+        relationships = relationships.merge(all_nodes[['node_id','sourceID']].rename(columns={'sourceID':'end_sourceID'}), left_on='node_id_end', right_on='node_id', how='left').drop(labels=['node_id'], axis=1)
+
+        # fill na sources according to start_sourceID
+        relationships['sourceID'] = relationships['sourceID'].fillna(relationships['start_sourceID'])
+        # Add a new row for each  
+        new_rows = relationships[((relationships['start_sourceID'].apply(get_shortened_source)) != (relationships['end_sourceID'].apply(get_shortened_source))) & (relationships['rel_type'].str.contains('same') == False) & (relationships['rel_type'].str.contains('similar') == False)].copy()
+        if new_rows.shape[0] > 0:
+            print("Adding new rows for cross-source edges")
+            new_rows['sourceID'] = new_rows.apply(lambda x: x['start_sourceID'] if x['start_sourceID'] != x['sourceID'] else x['end_sourceID'],axis=1)
+            relationships = pd.concat([relationships, new_rows], axis=0, ignore_index=True)
+        relationships = relationships.drop_duplicates(ignore_index=True)
+    for name, df in node_dfs.items():
+        df['node_type'] = name
+    return node_dfs, relationships
 
 def turn_to_ndarray(obj):
     if isinstance(obj, torch.Tensor): 
@@ -120,3 +156,9 @@ def evaluate_predictions(y_true, y_score, y_prob, y_pred):
         stats[f'{label}_FN'] = fn
         stats[f'{label}_FP'] = fp
     return stats
+
+def change_to_ohe(df, col):
+    vals = df[col].unique().tolist()
+    if set(vals).intersection(set(df.columns.tolist())):
+        raise ValueError("A value in the categorical column already exists as a column in the df")
+    return df.join(pd.get_dummies(df['node_type']).astype(int)).drop(labels=[col], axis=1), vals

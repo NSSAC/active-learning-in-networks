@@ -5,35 +5,52 @@ import networkx as nx
 import scipy as sc
 import time
 import json
-import sys
 
 
-from utils import read_offshore, evaluate_predictions, powerset, generate_blacklist_from_config
+from utils import read_offshore, evaluate_predictions, powerset, generate_blacklist_from_config, change_to_ohe, SOURCES_PREFIX
 
 from sklearn.svm import OneClassSVM, SVC
 from sklearn.ensemble import RandomForestClassifier, IsolationForest
 from sklearn.model_selection import train_test_split, cross_val_score
 from sklearn.metrics import roc_auc_score, confusion_matrix
 from sklearn.linear_model import LogisticRegression
+from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+
+import argparse
+
+parser = argparse.ArgumentParser(description='Description of your program')
+parser.add_argument('--centralities_file', help='File containig the centralities of the nodes', required=True)
+parser.add_argument('--blacklist_config', help='config for blacklist', required=True)
+parser.add_argument('--output_file', help='results output json', required=True)
+args = parser.parse_args()
+
+centralities_file = args.centralities_file
+blacklist_config = args.blacklist_config
+output_file = args.output_file
 
 """
 # Data preperation
 Read the centralities table
 """
-centrality_df = pd.read_csv('centralities.csv', index_col=0)
+centrality_df = pd.read_csv(centralities_file, index_col=0)
 """
 The data table is the table that will contain, for each vertex, its
 features (centralities) and its label. Right now it contains 
 the features only.
 """
 data_df = centrality_df.copy()
-
+node_tables, relationships = read_offshore('.cache', process_edges=True)
+# Add node type as an attribute
+node_df = pd.concat([df for df in node_tables.values()], axis=0, ignore_index=True)
+data_df = data_df.merge(node_df[['node_id', 'node_type']].rename(columns={'node_id':'vertex'}), on='vertex', how='left')
+# Add the columns 'node_type_features' instead of 'node_type', which are one-hot-encodings of 'node_type' values
+data_df, node_type_features = change_to_ohe(data_df, 'node_type')
 """
 ## Read the blacklist table
 """
-blacklist = generate_blacklist_from_config(sys.argv[1], format='json')
+blacklist = generate_blacklist_from_config(blacklist_config, format='json')
 blacklist_nodes_set = set(blacklist['node_id'].to_numpy().tolist())
 
 """
@@ -41,6 +58,11 @@ Add a column to the data table that will contain, for each vertex
 whether its an anomaly (blacklisted) or not. 0=not anomaly, 1=anomaly
 """
 data_df['label'] = data_df['vertex'].apply(lambda x: x in blacklist_nodes_set).astype(int)
+value_counts = data_df['label'].value_counts()
+print(value_counts)
+print("Distribution of anomalies:")
+print(f"Non-anomaly (0): {value_counts[0]:,d} ({value_counts[0]/len(data_df):.1%})")
+print(f"Anomaly (1):     {value_counts[1]:,d} ({value_counts[1]/len(data_df):.1%})")
 
 """
 # Anomaly detection 
@@ -81,7 +103,7 @@ will determine anomalies -- the most basic method
 """
 This will make higher scores more likely to be anomlaies
 """
-def direct_softmax(X_train, X_test, y_train, y_test):
+def direct_softmax(X_train, X_test, y_train, y_test, std_cols):
     if X_test.ndim > 1 & X_test.shape[1] != 1:
         raise ValueError(f"Direct softmax scoring expects a single score per sample. Given test samples have {X_test.shape[1]} features")
     y_prob = sc.special.softmax(X_test[X_test.columns[0]])
@@ -90,7 +112,7 @@ def direct_softmax(X_train, X_test, y_train, y_test):
 """
 This will make lower scores more likely to be anomlaies
 """
-def direct_softmax_inv(X_train, X_test, y_train, y_test):
+def direct_softmax_inv(X_train, X_test, y_train, y_test, std_cols):
     if X_test.ndim > 1 & X_test.shape[1] != 1:
         raise ValueError(f"Direct softmax scoring expects a single score per sample. Given test samples have {X_test.shape[1]} features")
     y_prob = 1 - sc.special.softmax(X_test[X_test.columns[0]])
@@ -105,7 +127,7 @@ and then ask it to classify the test data
 """
 RandomForest
 """
-def RF(X_train, X_test, y_train, y_test):
+def RF(X_train, X_test, y_train, y_test, std_cols):
     model = RandomForestClassifier()
     model = model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
@@ -116,9 +138,13 @@ def RF(X_train, X_test, y_train, y_test):
 """
 RandomForest std
 """
-def RF_std(X_train, X_test, y_train, y_test):
+def RF_std(X_train, X_test, y_train, y_test, std_columns):
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_columns)],
+        remainder='passthrough'
+)
     pipe = Pipeline([
-        ('scaler', StandardScaler()),
+        ('preprocessor', column_transformer),
         ('classifier', RandomForestClassifier())
     ])
 
@@ -131,7 +157,7 @@ def RF_std(X_train, X_test, y_train, y_test):
     y_prob = pipe.predict_proba(X_test)[:,1]
     return y_prob, y_pred
 
-def isolation_forest_method(X_train, X_test, y_train, y_test):
+def isolation_forest_method(X_train, X_test, y_train, y_test, std_cols):
     """
     Train an Isolation Forest model on the training data and use it for anomaly detection
     """
@@ -153,7 +179,7 @@ def isolation_forest_method(X_train, X_test, y_train, y_test):
 """
 O-SVM
 """
-def OSVM(X_train, X_test, y_train, y_test):
+def OSVM(X_train, X_test, y_train, y_test, std_cols):
     model = OneClassSVM()
     model = model.fit(np.concatenate([X_train, X_test], axis=0))
     y_pred = model.predict(X_test)
@@ -163,11 +189,16 @@ def OSVM(X_train, X_test, y_train, y_test):
 """
 O-SVM_std
 """
-def OSVM_std(X_train, X_test, y_train, y_test):
+def OSVM_std(X_train, X_test, y_train, y_test, std_columns):
     """
     # Create a pipeline
     """
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_columns)],
+        remainder='passthrough'
+)
     pipe = Pipeline([
+        ('preprocessor', column_transformer),
         ('scaler', StandardScaler()),
         ('classifier', OneClassSVM())
     ])
@@ -183,7 +214,7 @@ def OSVM_std(X_train, X_test, y_train, y_test):
 """
 SVM
 """
-def SVM(X_train, X_test, y_train, y_test):
+def SVM(X_train, X_test, y_train, y_test, std_cols):
     model = SVC(probability=True)
     model = model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
@@ -194,10 +225,14 @@ def SVM(X_train, X_test, y_train, y_test):
 """
 SVM_std
 """
-def SVM_std(X_train, X_test, y_train, y_test):
+def SVM_std(X_train, X_test, y_train, y_test, std_columns):
     """
     # Create a pipeline
     """
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_columns)],
+        remainder='passthrough'
+)
     pipe = Pipeline([
         ('scaler', StandardScaler()),
         ('classifier', SVC(probability=True))
@@ -215,7 +250,7 @@ def SVM_std(X_train, X_test, y_train, y_test):
 """
 Logistic regression
 """
-def LR(X_train, X_test, y_train, y_test):
+def LR(X_train, X_test, y_train, y_test, std_cols):
     model = LogisticRegression()
     model = model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
@@ -226,10 +261,14 @@ def LR(X_train, X_test, y_train, y_test):
 """
 Logistic regression, but first the features are standardized
 """
-def LR_std(X_train, X_test, y_train, y_test):
+def LR_std(X_train, X_test, y_train, y_test, std_columns):
     """
     # Create a pipeline
     """
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_columns)],
+        remainder='passthrough'
+)
     pipe = Pipeline([
         ('scaler', StandardScaler()),
         ('classifier', LogisticRegression())
@@ -260,19 +299,17 @@ this is the column that contains tha label (anomaly or not) of each vertex
 """
 labels = ['label'] 
 
-if len(sys.argv) < 3:
-    print("Pass the output file path as the last parameter")
-output_file = sys.argv[2]
+
 for method_name, method in [
-        #('ranking', direct_softmax),
-        #('reverse_ranking', direct_softmax_inv),
-        #('LR', LR),
-        #('LR_std', LR_std),
-        #('SVM', SVM),
-        #('SVM_std', SVM_std),
-        #('RF', RF),
-        #('RF_std', RF_std),
-        #('IsolationForest', isolation_forest_method),
+        ('ranking', direct_softmax),
+        ('reverse_ranking', direct_softmax_inv),
+        ('LR', LR),
+        ('LR_std', LR_std),
+        ('RF', RF),
+        ('RF_std', RF_std),
+        ('IsolationForest', isolation_forest_method),
+        ('SVM_std', SVM_std),
+        ('SVM', SVM),
         #('OSVM', OSVM),
         #('OSVM_std', OSVM_std),
         ]:
@@ -281,7 +318,9 @@ for method_name, method in [
             continue
         if len(sub_features)>1 and 'ranking' in method_name:
             continue
-        print(f"{method_name}, {sub_features}")
+        std_cols = list(range(len(sub_features)))
+        sub_features = sub_features + node_type_features
+        print(f"{method_name}, {sub_features}, std cols: [{std_cols}]")
         stats = []
         """
         ## Data preperation
@@ -310,7 +349,7 @@ for method_name, method in [
             This function must take the train and test data and return a score for each vertex in the 
             test set in [0,1]. The higher the score of a node the more likely it is to be an anomaly
             """
-            y_prob, y_pred = method(X_train, X_test, y_train, y_test)
+            y_prob, y_pred = method(X_train, X_test, y_train, y_test, std_cols)
             """
             Evaluation: this function will determine how close anomalies are to the top of the ranking.
             A score of 1 means your model puts all the anomalies at the top.
@@ -355,7 +394,7 @@ for method_name, method in [
                 **stats,
                 'method': method_name,
                 'num_iterations': num_iterations,
-                'features_used': sub_features,
+                'features': sub_features,
             }) + '\n')
 
         #for key, value in stats.items():

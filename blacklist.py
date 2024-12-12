@@ -152,7 +152,7 @@ def apply_blacklist_to_nodes(blacklist_names, node_sets, uniform_case, remove_sp
 if __name__=='__main__':
     from utils import read_offshore
     # Read the offshore dataset
-    node_files, relationships = read_offshore('.cache')
+    node_files, relationships = read_offshore('.cache', True)
     # The relationships table contains the edges (relationships) 
     sources_raw = [
         ## Consolidated dataset
