@@ -19,7 +19,7 @@ def get_shortened_source(source):
         if source.startswith(prefix):
             return prefix
     return source
-def generate_blacklist_from_config(file_path, format='json'):
+def generate_blacklist_from_config(file_path, nodes, format='json'):
     if format == 'json':
         with open(file_path, 'r', encoding='utf-8') as fin:
             config = json.loads(fin.read())
@@ -33,7 +33,7 @@ def generate_blacklist_from_config(file_path, format='json'):
     uniform_case = config['uniform_case']
     remove_specials = config['remove_specials']
     blacklist_names, links_used = generate_blacklist_from_opensanctions(datasets, use_csv=use_csv, use_txt=use_txt, use_today=use_today)
-    nodes, relationships = read_offshore('.cache')
+    #nodes, relationships = read_offshore('.cache')
     blacklist = apply_blacklist_to_nodes(blacklist_names,list(nodes.values()), uniform_case=uniform_case, remove_specials=remove_specials) 
     print(f"Using {blacklist.shape[0]} blacklisted nodes", flush=True)
     return blacklist
@@ -44,10 +44,10 @@ def powerset(iterable):
     s = list(iterable)
     return [list(x) for x in chain.from_iterable(combinations(s, r) for r in range(len(s) + 1))]
 
-def read_offshore(cache_path, process_edges=True):
+def read_offshore(cache_path, fill_na_sourceID=True, drop_duplicates=True, duplicate_removal_key=None, sub_same_as=False):
     """
-    if process_edges is true performs the following:
-        - Add to each relationship the sourceID of the start and end nodes as start_sourceID and end_sourceID
+    - Add to each relationship the sourceID of the start and end nodes as start_sourceID and end_sourceID
+    if fill_na_sourceID is true performs the following:
         - Fills nan sourceID values of relationships with start_sourceID
         - For every relationship where the start_sourceID end_sourceID don't match, if the rel_type of said 
           relationship does not contain 'same' or 'similar', adds a duplicate edge where sourceID of that edge
@@ -87,13 +87,18 @@ def read_offshore(cache_path, process_edges=True):
     # source and destination of each relationship
     node_dfs =  {'addresses': addresses, 'entities': entities, 'intermediaries': intermediaries, 'officers': officers, 'others': others}
     relationships = pd.read_csv(files['relationships'], low_memory=False)
-    relationships = relationships.drop_duplicates(ignore_index=True)
-    if process_edges:
-        pdb.set_trace()
+    if drop_duplicates:
+        if duplicate_removal_key is not None and any([k not in relationships.columns for k in duplicate_removal_key]):
+            raise ValueError(f"The columns {duplicate_removal_key} are not in the relationships table")
+        relationships = relationships.drop_duplicates(subset=duplicate_removal_key, ignore_index=True)
+    if fill_na_sourceID:
+        print(f"size {relationships.shape[0]}")
         all_nodes = pd.concat(list(node_dfs.values()), axis=0).drop_duplicates()
+        #relationships['start_sourceID'] = relationships.apply(lambda row: all_nodes[all_nodes['node_id'] == row['node_id_start']].iloc[0]['node_id'], axis=1)
+        #relationships['end_sourceID'] = relationships.apply(lambda row: all_nodes[all_nodes['node_id'] == row['node_id_end']].iloc[0]['node_id'], axis=1)
         relationships = relationships.merge(all_nodes[['node_id','sourceID']].rename(columns={'sourceID':'start_sourceID'}), left_on='node_id_start', right_on='node_id', how='left').drop(labels=['node_id'], axis=1)
         relationships = relationships.merge(all_nodes[['node_id','sourceID']].rename(columns={'sourceID':'end_sourceID'}), left_on='node_id_end', right_on='node_id', how='left').drop(labels=['node_id'], axis=1)
-
+        print(f"size {relationships.shape[0]}")
         # fill na sources according to start_sourceID
         relationships['sourceID'] = relationships['sourceID'].fillna(relationships['start_sourceID'])
         # Add a new row for each  
@@ -102,7 +107,25 @@ def read_offshore(cache_path, process_edges=True):
             print("Adding new rows for cross-source edges")
             new_rows['sourceID'] = new_rows.apply(lambda x: x['start_sourceID'] if x['start_sourceID'] != x['sourceID'] else x['end_sourceID'],axis=1)
             relationships = pd.concat([relationships, new_rows], axis=0, ignore_index=True)
-        relationships = relationships.drop_duplicates(ignore_index=True)
+    if sub_same_as:
+        same_as_rels = relationships[
+                ~(relationships['rel_type'].str.contains('probably'))
+                &
+                (
+                    (relationships['rel_type'].str.contains('same_company'))
+                    |
+                    (relationships['rel_type'].str.contains('same_as'))
+                    |
+                    (relationships['rel_type'].str.contains('same_id'))
+                    )
+                # &
+                # (relationships['rel_type'].str.contains('same_name_as'))
+                ]
+        rep_dict = {old: new for old, new in zip(same_as_rels['node_id_start'], same_as_rels['node_id_end'])}
+        #relationships = relationships[~(relationships['rel_type'].str.contains('same'))]
+        #relationships = relationships.loc[relationships.index.difference(same_as_rels.index)]
+        relationships['node_id_start'] = relationships['node_id_start'].map(lambda x : rep_dict.get(x,x))
+        relationships['node_id_end'] = relationships['node_id_end'].map(lambda x : rep_dict.get(x,x))
     for name, df in node_dfs.items():
         df['node_type'] = name
     return node_dfs, relationships
