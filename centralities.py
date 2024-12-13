@@ -19,7 +19,11 @@ output=args.output
 # Access the arguments
 
 # Read the offshore dataset
-node_files, relationships = read_offshore('.cache', process_edges=True)
+node_files, relationships = read_offshore('.cache', 
+drop_duplicates=True, 
+duplicate_removal_key=['node_id_start', 'node_id_end'],
+fill_na_sourceID=False, 
+sub_same_as=False)
 # The relationships table contains the edges (relationships) 
 # in the network The columns `node_start_id` and `node_start_end` 
 # contain the source and destination of each relationship
@@ -33,7 +37,9 @@ officers = node_files['officers']
 others = node_files['others']
 
 
-source_relationships = relationships[relationships['sourceID'].str.startswith(source.strip())]
+# filter out NaN sources
+source_relationships = relationships[~(relationships['sourceID'].isna())]
+source_relationships = source_relationships[source_relationships['sourceID'].str.startswith(source.strip())]
 
 
 #graph = source_relationships.head(n=1000)

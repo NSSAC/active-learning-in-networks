@@ -87,17 +87,15 @@ def read_offshore(cache_path, fill_na_sourceID=True, drop_duplicates=True, dupli
     # source and destination of each relationship
     node_dfs =  {'addresses': addresses, 'entities': entities, 'intermediaries': intermediaries, 'officers': officers, 'others': others}
     relationships = pd.read_csv(files['relationships'], low_memory=False)
+    all_nodes = pd.concat(list(node_dfs.values()), axis=0).drop_duplicates()
+    relationships = relationships.merge(all_nodes[['node_id','sourceID']].rename(columns={'sourceID':'start_sourceID'}), left_on='node_id_start', right_on='node_id', how='left').drop(labels=['node_id'], axis=1)
+    relationships = relationships.merge(all_nodes[['node_id','sourceID']].rename(columns={'sourceID':'end_sourceID'}), left_on='node_id_end', right_on='node_id', how='left').drop(labels=['node_id'], axis=1)
     if drop_duplicates:
         if duplicate_removal_key is not None and any([k not in relationships.columns for k in duplicate_removal_key]):
             raise ValueError(f"The columns {duplicate_removal_key} are not in the relationships table")
         relationships = relationships.drop_duplicates(subset=duplicate_removal_key, ignore_index=True)
     if fill_na_sourceID:
         print(f"size {relationships.shape[0]}")
-        all_nodes = pd.concat(list(node_dfs.values()), axis=0).drop_duplicates()
-        #relationships['start_sourceID'] = relationships.apply(lambda row: all_nodes[all_nodes['node_id'] == row['node_id_start']].iloc[0]['node_id'], axis=1)
-        #relationships['end_sourceID'] = relationships.apply(lambda row: all_nodes[all_nodes['node_id'] == row['node_id_end']].iloc[0]['node_id'], axis=1)
-        relationships = relationships.merge(all_nodes[['node_id','sourceID']].rename(columns={'sourceID':'start_sourceID'}), left_on='node_id_start', right_on='node_id', how='left').drop(labels=['node_id'], axis=1)
-        relationships = relationships.merge(all_nodes[['node_id','sourceID']].rename(columns={'sourceID':'end_sourceID'}), left_on='node_id_end', right_on='node_id', how='left').drop(labels=['node_id'], axis=1)
         print(f"size {relationships.shape[0]}")
         # fill na sources according to start_sourceID
         relationships['sourceID'] = relationships['sourceID'].fillna(relationships['start_sourceID'])

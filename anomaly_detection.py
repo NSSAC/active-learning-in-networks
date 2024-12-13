@@ -41,16 +41,22 @@ features (centralities) and its label. Right now it contains
 the features only.
 """
 data_df = centrality_df.copy()
-node_tables, relationships = read_offshore('.cache', process_edges=True)
+node_tables, _ = read_offshore('.cache', 
+drop_duplicates=True, 
+duplicate_removal_key=['node_id_start', 'node_id_end'],
+fill_na_sourceID=False, 
+sub_same_as=False)
 # Add node type as an attribute
-node_df = pd.concat([df for df in node_tables.values()], axis=0, ignore_index=True)
+node_df = pd.concat([df for df in node_tables.values()], axis=0, ignore_index=True).drop_duplicates()
+old_size = data_df.shape
 data_df = data_df.merge(node_df[['node_id', 'node_type']].rename(columns={'node_id':'vertex'}), on='vertex', how='left')
+assert(old_size[0] == data_df.shape[0])
 # Add the columns 'node_type_features' instead of 'node_type', which are one-hot-encodings of 'node_type' values
 data_df, node_type_features = change_to_ohe(data_df, 'node_type')
 """
 ## Read the blacklist table
 """
-blacklist = generate_blacklist_from_config(blacklist_config, format='json')
+blacklist = generate_blacklist_from_config(blacklist_config, node_tables, format='json')
 blacklist_nodes_set = set(blacklist['node_id'].to_numpy().tolist())
 
 """
@@ -314,12 +320,12 @@ for method_name, method in [
         #('OSVM_std', OSVM_std),
         ]:
     for sub_features in powerset(features):
+        std_cols = list(range(len(sub_features)))
+        sub_features = sub_features + node_type_features
         if len(sub_features) < 1:
             continue
         if len(sub_features)>1 and 'ranking' in method_name:
             continue
-        std_cols = list(range(len(sub_features)))
-        sub_features = sub_features + node_type_features
         print(f"{method_name}, {sub_features}, std cols: [{std_cols}]")
         stats = []
         """
