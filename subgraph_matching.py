@@ -10,9 +10,7 @@ import os
 import networkx as nx
 import pandas as pd
 from concurrent.futures import ProcessPoolExecutor
-from tracker import ProgressTracker
 
-tracker = None
 class SerialFakePool:
     def submit(self, fn, *args, **kwargs):
         # Execute immediately and return a fake future
@@ -192,7 +190,6 @@ def write_SubgraphMatching_graph(nodes, node_id_col, node_label_col, edges, sour
 def get_nodes(edges, source_col, target_col):
     return pd.concat([edges[source_col], edges[target_col]], axis=0).unique()
 def get_subgraph_matching_count(node, graph_path, query_graph_path):
-    global tracker
     executable = '/home/nmm2uy/SubgraphMatching/build/matching/SubgraphMatching.out'
     #process = subprocess.Popen(
     #    [executable, '-d', graph_path, '-q', query_graph_path] + "-filter GQL -order GQL -engine LFTJ -num MAX".split(' '),
@@ -232,9 +229,6 @@ def get_subgraph_matching_count(node, graph_path, query_graph_path):
         matches = -1
     else:
         matches = int(lines[0].strip().split(' ')[1])
-    if tracker is not None:
-        tracker.complete_subtask(f"{node}")
-        print(f"Finished {graph_path} {query_graph_path}", flush=True)
     return matches
 
 timers = defaultdict(float)
@@ -417,8 +411,6 @@ if __name__=='__main__':
     results = process_node(nodes_df, node_id_col, node_label_col, g, source_col, target_col, 1, 2, False, 'query_graphs', 'tmp', num_samples=1, sampling_method=partial(extract_ego_network, sample_size=3), averaging_method=lambda x : int(np.mean(x)), i=0)
     print(results)
     ##pdb.set_trace()
-    #tracker = ProgressTracker(refresh_rate=0.5)
-    #tracker.start_display()
     #global GLOBAL_POOL
     #GLOBAL_POOL = SerialFakePool()
     #source_col, target_col = 'source', 'target'
