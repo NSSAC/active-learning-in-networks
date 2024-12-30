@@ -88,7 +88,7 @@ def extract_ego_network(edges, source_col, target_col, node, d, directed, sample
     samples_left = edges.shape[0] if sample_size == -1 else sample_size
     curr = set([node])
     indices = pd.Index([], dtype=edges.index.dtype)
-    not_ego_network = edges
+    not_ego_network = edges.copy()
     depth = 0
     while depth < d and (len(indices) < sample_size):
                        #for _ in range(d):
@@ -114,7 +114,8 @@ def extract_ego_network(edges, source_col, target_col, node, d, directed, sample
         depth+=1
     #ego_network = edges[(edges[source_col].isin(curr)) & (edges[source_col].isin(curr))]
     #ego_network = edges.loc[indices]
-    return edges[edges.index.isin(indices)]
+    del not_ego_network
+    return edges[edges.index.isin(indices)].copy()
 
 def extract_ego_network_no_sample(edges, source_col, target_col, node, d, directed):
     """
@@ -235,22 +236,9 @@ def get_subgraph_matching_count(node, graph_path, query_graph_path):
         tracker.complete_subtask(f"{node}")
         print(f"Finished {graph_path} {query_graph_path}", flush=True)
     return matches
-def basic_sampling_method(node, ego_network, source_col, target_col, sample_size):
-    if ego_network.shape[0] <= sample_size:
-        return ego_network
-    indices = pd.DataFrame(columns=ego_network.columns)
-    curr = set([node])
-    while sampled_ego_network.shape[0] < sample_size:
-        new_edges  = ego_network[ego_network[source_col].isin(curr)].index
-        new_neighbors = set(ego_network.loc[new_edges, target_col])
-        if directed:
-            new_edges = new_edges.union(ego_network[ego_network[source_col].isin(curr)].index)
-            new_neighbors |= set(ego_network.loc[new_edges, source_col])
-        s
-
 
 timers = defaultdict(float)
-from time import time
+from time import time, sleep
 
 def process_node(nodes, node_id_col, node_label_col, edges, source_col, target_col, node, d, directed, query_graphs_folder, tmp_folder, sampling_method, num_samples, averaging_method):
     results = defaultdict(list)
@@ -278,12 +266,78 @@ def process_node(nodes, node_id_col, node_label_col, edges, source_col, target_c
     results = {key: averaging_method(values) for key, values in results.items()}
     # ATTENTION -- SAMPLES OVERWRITE EACH OTHER -- CHECK THIS IF PARALLELIZING
     os.remove(graph_path)
+    del ego_network
+    del ego_network_nodes
+    del ego_network_nodes_df
     return results
 #/home/nmm2uy/SubgraphMatching/build/matching/SubgraphMatching.out -d tmp/node1_2 -q query_graphs/5_15.graph -filter GQL -order GQL -engine LFTJ -num MAX
 
 
+def get_memory_usage():
+    """
+    Get current process memory usage using ps command.
+    Returns memory usage in human readable format.
+    """
+    pid = os.getpid()
+    try:
+        # Run ps command for current process, get RSS memory
+        cmd = f"ps -p {pid} -o rss="
+        output = subprocess.check_output(cmd, shell=True)
+        memory_kb = int(output.strip())
+        
+        # Convert to human readable format
+        if memory_kb > 1024*1024:
+            return f"{memory_kb/(1024*1024):.2f} GB"
+        elif memory_kb > 1024:
+            return f"{memory_kb/1024:.2f} MB"
+        else:
+            return f"{memory_kb} KB"
+            
+    except subprocess.CalledProcessError:
+        return "Unable to get memory usage"
+import psutil
+def log_actual_memory_usage(checkpoint_name):
+    process = psutil.Process(os.getpid())
+    memory_info = process.memory_info()
+    
+    output=f"\n=== Memory Usage at {checkpoint_name} ===\n"
+    output+=f"RSS (Resident Set Size): {memory_info.rss / 1024 / 1024:.2f} MB\n"
+    output+=f"VMS (Virtual Memory Size): {memory_info.vms / 1024 / 1024:.2f} MB\n"
+    
+    # For more detailed info:
+    memory_full = process.memory_full_info()
+    output+=f"USS (Unique Set Size): {memory_full.uss / 1024 / 1024:.2f} MB\n"  # Memory unique to this process
+    output+=f"PSS (Proportional Set Size): {memory_full.pss / 1024 / 1024:.2f} MB\n"  # RSS divided by sharing
+    return output
+
+def log_memory_at_checkpoint(checkpoint_name):
+    caller_frame = sys._getframe(1)
+    output = f"\n=== Memory Usage at {checkpoint_name} ===\n"
+    output += f"Total memory used: {get_memory_usage()}\n"
+    for name, obj in caller_frame.f_locals.items():
+        try:
+            if isinstance(obj, pd.DataFrame):
+                # Get DataFrame memory usage in MB
+                memory_usage = obj.memory_usage(deep=True).sum() / 1024 / 1024
+                if round(memory_usage,2) > 0:
+                    output+=f"{name} (DataFrame): {memory_usage:.2f} MB\n"
+                    # Optionally print per-column memory usage
+                    output+="Column memory usage (MB):\n"
+                    for col, col_memory in obj.memory_usage(deep=True).items():
+                        output+=f"  - {col}: {col_memory/1024/1024:.2f} MB\n"
+            else:
+                size = sys.getsizeof(obj)/1024/1024
+                if round(size,2) > 0:
+                    output+=f"{name}: {size:.2f} MB\n"
+        except:
+            output+=f"{name}: size calculation failed\n"
+    output+=log_actual_memory_usage(checkpoint_name)
+    return output
+
+
 freq=10
 def get_sub_match_embedding(edges, source_col, target_col, nodes_df, node_id_col, node_label_col, query_graphs_folder, num_workers, d, sampling_method, num_samples, averaging_method, start_node, end_node, worker_num, output_path):
+    print(log_memory_at_checkpoint(f"{worker_num}, starting"))
     assert verify_graphs(query_graphs_folder), f"Query graphs in {query_graphs_folder} invalid"
     if start_node is None:
         start_node = 0
@@ -300,20 +354,23 @@ def get_sub_match_embedding(edges, source_col, target_col, nodes_df, node_id_col
     # To automatically clean up when done, use context manager:
     with tempfile.TemporaryDirectory(dir="/tmp") as temp_dir:
         start_time = time()
+        processed = 0
         for i, node in enumerate(nodes):
             if node in results.keys():
-                print("Skipping", node)
+                #print("Skipping", node)
                 continue
             results[node] = process_node(nodes=nodes_df, node_id_col=node_id_col, node_label_col=node_label_col, edges=edges, source_col=source_col, target_col=target_col, node=node, d=d, directed=False, query_graphs_folder=query_graphs_folder, tmp_folder=temp_dir, sampling_method=sampling_method, num_samples=num_samples, averaging_method=averaging_method)
             with open(output_path, 'a') as fout:
                 fout.write(json.dumps({'node':node} | results[node])+'\n')
             if i% freq==0 and i != 0:
                 total = time()-start_time
-                per_sample = total/(i+1)
+                per_sample = total/(processed+1)
                 times_strings = ' ,'.join([key+':'+f"{value/(i+1)*1000:.0f}ms" for key, value in timers.items() if key!='samples'])
-                string = f"{i+1}/{len(nodes)}: {times_strings}, ETA:{(len(nodes)-i-1)*per_sample:.1f}s"
+                string = f"{i+1}/{len(nodes)}: {times_strings}, ETA:{(len(nodes)-i-1)*per_sample:.1f}s\n"
+                string+=log_memory_at_checkpoint(f"{worker_num}, node {i}")
                 print(string, flush=True)
                 gc.collect()
+            processed+=1
 
         #results = {node: f.result() for node, f in features.items()}
         results_df = pd.DataFrame.from_dict(results, orient='index')
