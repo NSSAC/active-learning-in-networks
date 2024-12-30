@@ -9,9 +9,13 @@ import zipfile
 from urllib import request
 from sklearn.metrics import roc_auc_score, precision_score, recall_score, confusion_matrix, accuracy_score
 
-from blacklist import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes
+from blacklist import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes, generate_blacklist_from_config
 
 SOURCES_PREFIX=['Bahamas Leaks', 'Offshore Leaks', 'Panama Papers', 'Pandora Papers', 'Paradise Papers']
+def flatten(original_list):
+    flat = [item for sublist in original_list if sublist is not None for item in (sublist if isinstance(sublist, list) else [sublist])]
+    return flat
+
 def get_shortened_source(source):
     if isinstance(source, float):
         return source
@@ -19,24 +23,6 @@ def get_shortened_source(source):
         if source.startswith(prefix):
             return prefix
     return source
-def generate_blacklist_from_config(file_path, nodes, format='json'):
-    if format == 'json':
-        with open(file_path, 'r', encoding='utf-8') as fin:
-            config = json.loads(fin.read())
-    else:
-        raise ValueError(f"generate_blacklist_from_opensanctions does not support {format}")
-    datasets = config['datasets']
-    uniform_case = config['uniform_case']
-    use_txt = config['use_txt']
-    use_csv = config['use_csv']
-    use_today = config['use_today']
-    uniform_case = config['uniform_case']
-    remove_specials = config['remove_specials']
-    blacklist_names, links_used = generate_blacklist_from_opensanctions(datasets, use_csv=use_csv, use_txt=use_txt, use_today=use_today)
-    #nodes, relationships = read_offshore('.cache')
-    blacklist = apply_blacklist_to_nodes(blacklist_names,list(nodes.values()), uniform_case=uniform_case, remove_specials=remove_specials) 
-    print(f"Using {blacklist.shape[0]} blacklisted nodes", flush=True)
-    return blacklist
 
 def powerset(iterable):
     from itertools import chain, combinations
@@ -133,8 +119,12 @@ def turn_to_ndarray(obj):
         return obj.numpy()
     elif isinstance(obj, pd.DataFrame): 
         return obj.to_numpy()
+    elif isinstance(obj, pd.Series): 
+        return obj.to_numpy()
     elif isinstance(obj, np.ndarray): 
         return obj
+    else:
+        raise ValueError(f"Can't handle type {type(obj)}")
 
 
 def top_k_recall(y_true, y_prob, k):

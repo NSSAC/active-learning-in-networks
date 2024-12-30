@@ -148,60 +148,102 @@ def apply_blacklist_to_nodes(blacklist_names, node_sets, uniform_case, remove_sp
     blacklist_total = pd.concat(
         [df[['name', 'name_bl','node_id', 'matched_string']] for df in blacklisted_nodes], ignore_index=True).drop_duplicates(subset=['node_id'])
     return blacklist_total
+def generate_blacklist_from_config(file_path, nodes, format='json', return_links=False):
+    if format == 'json':
+        with open(file_path, 'r', encoding='utf-8') as fin:
+            config = json.loads(fin.read())
+    else:
+        raise ValueError(f"generate_blacklist_from_opensanctions does not support {format}")
+    datasets = config['datasets']
+    uniform_case = config['uniform_case']
+    use_txt = config['use_txt']
+    use_csv = config['use_csv']
+    use_today = config['use_today']
+    uniform_case = config['uniform_case']
+    remove_specials = config['remove_specials']
+    blacklist_names, links_used = generate_blacklist_from_opensanctions(datasets, use_csv=use_csv, use_txt=use_txt, use_today=use_today)
+    #nodes, relationships = read_offshore('.cache')
+    blacklist = apply_blacklist_to_nodes(blacklist_names,list(nodes.values()), uniform_case=uniform_case, remove_specials=remove_specials) 
+    print(f"Using {blacklist.shape[0]} blacklisted nodes", flush=True)
+    if return_links: 
+        output = (blacklist, links_used)
+    else:
+        output = blacklist
+    return output
 
 if __name__=='__main__':
+    import argparse
     from utils import read_offshore
-    # Read the offshore dataset
-    node_files, relationships = read_offshore('.cache', fill_na_sourceID=False, drop_duplicates=False, duplicate_removal_key=None, sub_same_as=True)
-    # The relationships table contains the edges (relationships) 
-    sources_raw = [
-        ## Consolidated dataset
-        ('sanctions', '20241121'),
-        ## Datasets from Joersti et al.
-        #('un_sc_sanctions', '20210901'),
-        #('ua_sfms_blacklist','20210901'),
-        #('ch_seco_sanctions','20210901'),
-        #('us_ofac_cons','20210901'),
-        #('us_bis_denied','20210901'),
-        #('gb_hmt_sanctions', '20210901'),
-        #('kg_fiu_national', '20210901'),
-        #('eu_fsf', '20210901'),
-        ## Additional EU
-        #('eu_travel_bans','20210901'),
-        #('eu_edes', '20210901'),
-        #('eu_esma_sanctions', '20210901'),
-        #('eu_esma_saris', '20210901'),
-        #('eu_sanctions_map', '20210901')
-    ]
-    # Each one of these files contains a table of information about a type
-    # of nodes.
-    addresses = node_files['addresses']
-    entities = node_files['entities']
-    intermediaries = node_files['intermediaries']
-    officers = node_files['officers']
-    others = node_files['others']
 
-    if len(sys.argv) >= 2:
-        output_file_prefix = sys.argv[1]
-    else:
-        output_file_prefix = datetime.now().strftime("%Y%m%d")
-    use_today = False
-    use_txt = True
-    use_csv = False
-    uniform_case=True
-    remove_specials=True
-    blacklist_names, links_used = generate_blacklist_from_opensanctions(sources_raw, use_csv=use_csv, use_txt=use_txt, use_today=use_today)
-    blacklisted_nodes = apply_blacklist_to_nodes(blacklist_names, [addresses, entities, intermediaries, officers, others], uniform_case=True, remove_specials=True) 
-    print(f"Total blacklisted nodes: {blacklisted_nodes.shape[0]}")
-    # Save the blacklist table
-    panama_relationships = relationships[relationships['sourceID'] == 'Panama Papers']
-    panama_nodes = pd.DataFrame(pd.concat([panama_relationships['node_id_start'], panama_relationships['node_id_end']]).unique(), columns=['node_id'])
-    print(f"Total blacklisted nodes in PP: {panama_nodes.merge(blacklisted_nodes, on='node_id').shape[0]}")
-    csv_filename = f'{output_file_prefix}_blacklist.csv'
-    metadata_filename = f'{output_file_prefix}_metadata.json'
-    print(f"CSV file: {csv_filename}, metadata: {metadata_filename}")
-    pd.DataFrame(blacklisted_nodes).to_csv(csv_filename, index=False)
-    metadata = {'date': datetime.now().strftime("%Y%m%d"), 'inks': links_used}
+    LABEL_COL='label'
+    parser = argparse.ArgumentParser(description='Generate a blacklist file')
+    parser.add_argument('--blacklist_config', help='config for blacklist', required=True)
+    parser.add_argument('--output', help='Where to print blacklist file', required=True)
+    args = parser.parse_args()
+    blacklist_config = args.blacklist_config
+    output = args.output
+    # Read the offshore dataset
+    node_files, relationships = read_offshore('.cache', 
+    drop_duplicates=True, 
+    duplicate_removal_key=['node_id_start', 'node_id_end'],
+    fill_na_sourceID=False, 
+    sub_same_as=False)
+    blacklist, links_used = generate_blacklist_from_config(blacklist_config, nodes=node_files, format='json', return_links=True)
+    blacklist: pd.DataFrame
+    blacklist.to_csv(output, index=False) 
+    metadata = {'date': datetime.now().strftime("%Y%m%d"), 'links': links_used}
+    metadata_filename = output+'_metadata.json'
     with open(metadata_filename, 'w') as fout:
         fout.write(json.dumps(metadata, indent=2))
+    # The relationships table contains the edges (relationships) 
+    #sources_raw = [
+    #    ## Consolidated dataset
+    #    ('sanctions', '20241121'),
+    #    ## Datasets from Joersti et al.
+    #    #('un_sc_sanctions', '20210901'),
+    #    #('ua_sfms_blacklist','20210901'),
+    #    #('ch_seco_sanctions','20210901'),
+    #    #('us_ofac_cons','20210901'),
+    #    #('us_bis_denied','20210901'),
+    #    #('gb_hmt_sanctions', '20210901'),
+    #    #('kg_fiu_national', '20210901'),
+    #    #('eu_fsf', '20210901'),
+    #    ## Additional EU
+    #    #('eu_travel_bans','20210901'),
+    #    #('eu_edes', '20210901'),
+    #    #('eu_esma_sanctions', '20210901'),
+    #    #('eu_esma_saris', '20210901'),
+    #    #('eu_sanctions_map', '20210901')
+    #]
+    ## Each one of these files contains a table of information about a type
+    ## of nodes.
+    #addresses = node_files['addresses']
+    #entities = node_files['entities']
+    #intermediaries = node_files['intermediaries']
+    #officers = node_files['officers']
+    #others = node_files['others']
+
+    #if len(sys.argv) >= 2:
+    #    output_file_prefix = sys.argv[1]
+    #else:
+    #    output_file_prefix = datetime.now().strftime("%Y%m%d")
+    #use_today = False
+    #use_txt = True
+    #use_csv = False
+    #uniform_case=True
+    #remove_specials=True
+    #blacklist_names, links_used = generate_blacklist_from_opensanctions(sources_raw, use_csv=use_csv, use_txt=use_txt, use_today=use_today)
+    #blacklisted_nodes = apply_blacklist_to_nodes(blacklist_names, [addresses, entities, intermediaries, officers, others], uniform_case=True, remove_specials=True) 
+    #print(f"Total blacklisted nodes: {blacklisted_nodes.shape[0]}")
+    ## Save the blacklist table
+    #panama_relationships = relationships[relationships['sourceID'] == 'Panama Papers']
+    #panama_nodes = pd.DataFrame(pd.concat([panama_relationships['node_id_start'], panama_relationships['node_id_end']]).unique(), columns=['node_id'])
+    #print(f"Total blacklisted nodes in PP: {panama_nodes.merge(blacklisted_nodes, on='node_id').shape[0]}")
+    #csv_filename = f'{output_file_prefix}_blacklist.csv'
+    #metadata_filename = f'{output_file_prefix}_metadata.json'
+    #print(f"CSV file: {csv_filename}, metadata: {metadata_filename}")
+    #pd.DataFrame(blacklisted_nodes).to_csv(csv_filename, index=False)
+    #metadata = {'date': datetime.now().strftime("%Y%m%d"), 'inks': links_used}
+    #with open(metadata_filename, 'w') as fout:
+    #    fout.write(json.dumps(metadata, indent=2))
 
