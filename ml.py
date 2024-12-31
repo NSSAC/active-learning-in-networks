@@ -1,0 +1,190 @@
+from utils import turn_to_ndarray
+import numpy as np
+from sklearn.svm import OneClassSVM, SVC
+from sklearn.ensemble import RandomForestClassifier, IsolationForest
+import scipy as sc
+from sklearn.linear_model import LogisticRegression
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+"""
+This will make higher scores more likely to be anomlaies
+"""
+def direct_softmax(X_train, X_test, y_train, y_test, std_cols):
+    if X_test.ndim > 1 & X_test.shape[1] != 1:
+        raise ValueError(f"Direct softmax scoring expects a single score per sample. Given test samples have {X_test.shape[1]} features")
+    y_prob = sc.special.softmax(X_test[X_test.columns[0]])
+    y_pred = X_test[X_test.columns[0]]>0.5
+    return y_prob, y_pred
+"""
+This will make lower scores more likely to be anomlaies
+"""
+def direct_softmax_inv(X_train, X_test, y_train, y_test, std_cols):
+    if X_test.ndim > 1 & X_test.shape[1] != 1:
+        raise ValueError(f"Direct softmax scoring expects a single score per sample. Given test samples have {X_test.shape[1]} features")
+    y_prob = 1 - sc.special.softmax(X_test[X_test.columns[0]])
+    y_pred = X_test[X_test.columns[0]]>0.5
+    return y_prob, y_pred
+"""
+## Machine learning methods
+These are machine learning methods. We train a model using the training data
+and then ask it to classify the test data
+"""
+
+"""
+RandomForest
+"""
+def RF(X_train, X_test, y_train, y_test, std_cols):
+    model = RandomForestClassifier()
+    model = model.fit(X_train, y_train)
+    y_pred = model.predict(X_test)
+    #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
+    y_prob = model.predict_proba(X_test)[:,1]
+    return y_prob, y_pred
+
+"""
+RandomForest std
+"""
+def RF_std(X_train, X_test, y_train, y_test, std_columns):
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_columns)],
+        remainder='passthrough'
+)
+    pipe = Pipeline([
+        ('preprocessor', column_transformer),
+        ('classifier', RandomForestClassifier())
+    ])
+
+    """
+    # Fit the pipeline to your data
+    """
+    pipe.fit(X_train, np.ravel(y_train))
+    y_pred = pipe.predict(X_test)
+    #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
+    y_prob = pipe.predict_proba(X_test)[:,1]
+    return y_prob, y_pred
+
+def isolation_forest_method(X_train, X_test, y_train, y_test, std_cols):
+    """
+    Train an Isolation Forest model on the training data and use it for anomaly detection
+    """
+    scaler = StandardScaler()
+    X_train_scaled = scaler.fit_transform(X_train) 
+    X_test_scaled = scaler.transform(X_test) 
+
+    contamination = float(turn_to_ndarray(y_train).mean()) # Proportion of anomalies in the training data
+
+    model = IsolationForest(contamination=contamination)
+    model.fit(np.concatenate([X_train_scaled, X_test_scaled],axis = 0))
+
+    y_scores = model.decision_function(X_test_scaled)
+    y_pred = model.predict(X_test_scaled)
+    y_pred = np.where(y_pred == -1, 1, 0)
+
+    return y_scores, y_pred
+
+"""
+O-SVM
+"""
+def OSVM(X_train, X_test, y_train, y_test, std_cols):
+    model = OneClassSVM()
+    model = model.fit(np.concatenate([X_train, X_test], axis=0))
+    y_pred = model.predict(X_test)
+    #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
+    y_prob = model.score_samples(X_test)
+    return y_prob, y_pred
+"""
+O-SVM_std
+"""
+def OSVM_std(X_train, X_test, y_train, y_test, std_columns):
+    """
+    # Create a pipeline
+    """
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_columns)],
+        remainder='passthrough'
+)
+    pipe = Pipeline([
+        ('preprocessor', column_transformer),
+        ('scaler', StandardScaler()),
+        ('classifier', OneClassSVM())
+    ])
+
+    """
+    # Fit the pipeline to your data
+    """
+    pipe.fit(np.concatenate([X_train, X_test], axis=0))
+    y_pred = pipe.predict(X_test)
+    #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
+    y_prob = pipe.score_samples(X_test)
+    return y_prob, y_pred
+"""
+SVM
+"""
+def SVM(X_train, X_test, y_train, y_test, std_cols):
+    model = SVC(probability=True)
+    model = model.fit(X_train, y_train)
+    y_pred = model.predict(X_test)
+    #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
+    y_prob = model.predict_proba(X_test)[:,1]
+    return y_prob, y_pred
+
+"""
+SVM_std
+"""
+def SVM_std(X_train, X_test, y_train, y_test, std_columns):
+    """
+    # Create a pipeline
+    """
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_columns)],
+        remainder='passthrough'
+)
+    pipe = Pipeline([
+        ('scaler', StandardScaler()),
+        ('classifier', SVC(probability=True))
+    ])
+
+    """
+    # Fit the pipeline to your data
+    """
+    pipe.fit(X_train, np.ravel(y_train))
+    y_pred = pipe.predict(X_test)
+    #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
+    y_prob = pipe.predict_proba(X_test)[:,1]
+    return y_prob, y_pred
+
+"""
+Logistic regression
+"""
+def LR(X_train, X_test, y_train, y_test, std_cols):
+    model = LogisticRegression()
+    model = model.fit(X_train, y_train)
+    y_pred = model.predict(X_test)
+    #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
+    y_prob = model.predict_proba(X_test)[:,1]
+    return y_prob, y_pred
+
+"""
+Logistic regression, but first the features are standardized
+"""
+def LR_std(X_train, X_test, y_train, y_test, std_columns):
+    """
+    # Create a pipeline
+    """
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_columns)],
+        remainder='passthrough'
+)
+    pipe = Pipeline([
+        ('scaler', StandardScaler()),
+        ('classifier', LogisticRegression())
+    ])
+
+    """
+    # Fit the pipeline to your data
+    """
+    pipe.fit(X_train, np.ravel(y_train))
+    y_pred = pipe.predict(X_test)
+    y_prob = pipe.predict_proba(X_test)[:,1]
+    return np.ravel(y_prob), y_pred
