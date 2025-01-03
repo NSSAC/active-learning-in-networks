@@ -31,6 +31,8 @@ parser.add_argument('--categorical_feature_columns', required=False, nargs='*')
 parser.add_argument('--node_id_col_label', required=False, default='node_id')
 parser.add_argument('--blacklist_file', help='file containing the blacklisted nodes', required=True)
 parser.add_argument('--powerset_features', action='store_true')
+parser.add_argument('--individual_features', action='store_true')
+parser.add_argument('--ignore_missing_features', action='store_true')
 parser.add_argument('--undirected', action='store_false', dest='directed',
                    help='If specified, treat the graph as undirected (default: directed)')
 parser.add_argument('--output', help='results output json', required=True)
@@ -53,6 +55,8 @@ output = args.output
 numeric_feature_columns = args.numeric_feature_columns
 std_feature_columns = args.std_feature_columns
 powerset_features = args.powerset_features
+individual_features = args.individual_features
+ignore_missing_features = args.ignore_missing_features
 directed = args.directed
 method_name = args.method_name
 method = methods[method_name] 
@@ -60,6 +64,7 @@ test_size = args.test_size
 seed = args.seed
 num_iterations = args.num_iterations
 
+assert (individual_features and powerset_features) == False, "You can't do individual features and powerset"
 assert len(set(numeric_feature_columns).intersection(set(std_feature_columns))) == 0, "A feature must either be an std feature or a numeric feature, not both"
 assert len(set(numeric_feature_columns).intersection(set(categorical_feature_columns))) == 0, "A feature must either be an categorical feature or a numeric feature, not both"
 assert len(set(std_feature_columns).intersection(set(categorical_feature_columns))) == 0, "A feature must either be an categorical feature or a std feature, not both"
@@ -76,8 +81,12 @@ data_df = pd.concat([table.set_index(node_id_col_label) for table in feature_tab
 if not all([feature_tables[0].shape[0] == table.shape[0] for table in feature_tables]):
     print("There is a mismatch in feature table sizes. Filling missing values with 0")
     data_df = data_df.fillna(0)
+if ignore_missing_features:
+    numeric_feature_columns = [col for col in numeric_feature_columns if col in data_df.columns]
+    std_feature_columns = [col for col in std_feature_columns if col in data_df.columns]
+    categorical_feature_columns = [col for col in categorical_feature_columns if col in data_df.columns]
 # if no columns are passed assume all columns are numerical features
-if numeric_feature_columns is None and categorical_feature_columns is None and std_feature_columns is None:
+if (numeric_feature_columns is None or len(numeric_feature_columns) == 0) and (categorical_feature_columns is None or len(categorical_feature_columns) == 0) and (std_feature_columns is None or len(std_feature_columns) == 0):
     numeric_feature_columns  = [col for col in data_df.columns if col != node_id_col_label]
 
 ohe_feature_columns = []
@@ -102,8 +111,11 @@ print(f"Anomaly (1):     {value_counts[1]:,d} ({value_counts[1]/len(data_df):.3%
 
 scores = []
 all_features = numeric_feature_columns+std_feature_columns+[cols for _, cols in  ohe_feature_columns]
+print(all_features)
 if powerset_features:
     feature_sets = powerset(all_features)
+elif individual_features:
+    feature_sets = [[feature] for feature in all_features]
 else:
     feature_sets = [all_features] 
 for sub_features in feature_sets:
@@ -113,7 +125,7 @@ for sub_features in feature_sets:
         continue
     std_cols = [i for i, col in enumerate(sub_features) if col in std_feature_columns]
     sub_features = flatten(sub_features)
-    print(f"{method_name}, {sub_features}, std cols: [{std_cols}]")
+    print(f"{method_name}, {sub_features}, std cols: {std_cols}")
     #pdb.set_trace()
     stats = []
     """
@@ -121,7 +133,7 @@ for sub_features in feature_sets:
     We slice the data table into a table containing the features of nodes, 
     and one containing the label of each node
     """
-    feature_df = data_df[list(sub_features)] 
+    feature_df = data_df[sub_features] 
     labels_df = data_df[LABEL_COL]
 
     random_state = np.random.RandomState(seed)

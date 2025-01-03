@@ -3,3 +3,8 @@
 __pycache__/*
 *.zip
 *.txt
+*.json
+*.out
+*.log
+*.graph
+experiments/*

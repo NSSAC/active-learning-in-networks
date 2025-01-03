@@ -14,10 +14,12 @@ parser.add_argument('--source_col_label', help='column name of the source node o
 parser.add_argument('--target_col_label', help='column name of the source node of an edge', required=False, default='target_id')
 parser.add_argument('--node_id_col_label', help='column name of the node ID in the produced table', required=False, default='node_id')
 parser.add_argument('--sample_size', help='ego network sample size', default=32, type=int)
+parser.add_argument('--depth', help='Depth of ego network search', default=2, type=int)
 args = parser.parse_args()
 
 output=args.output
 sample_size = args.sample_size
+depth = args.depth
 edges_file = args.edges_file
 nodes_file = args.nodes_file
 node_id_col_label = args.node_id_col_label
@@ -51,7 +53,7 @@ else:
         node_id_col=node_id_col_label, 
         node_label_col='label', 
         query_graphs_folder='query_graphs', 
-        d=2, 
+        d=depth, 
         sampling_method=partial(extract_ego_network, 
                                 sample_size=sample_size), 
         averaging_method=lambda x : int(np.mean(x)), 

@@ -35,6 +35,8 @@ parser.add_argument('--std_feature_columns', required=False, nargs='*')
 parser.add_argument('--categorical_feature_columns', required=False, nargs='*')
 parser.add_argument('--blacklist_file', help='file containing the blacklisted nodes', required=True)
 parser.add_argument('--powerset_features', action='store_true')
+parser.add_argument('--individual_features', action='store_true')
+parser.add_argument('--ignore_missing_features', action='store_true')
 parser.add_argument('--method_name', help='The method used for anomaly detection', choices=methods.keys())
 parser.add_argument('--test_size', required=False, default=0.1, type=float)
 parser.add_argument('--seed', required=False, default=47, type=int)
@@ -53,6 +55,8 @@ std_feature_columns = args.std_feature_columns
 blacklist_file = args.blacklist_file
 output = args.output
 powerset_features = args.powerset_features
+individual_features = args.individual_features
+ignore_missing_features = args.ignore_missing_features
 directed = args.directed
 method_name = args.method_name
 method = methods[method_name] 
@@ -85,8 +89,12 @@ The data table is the table that will contain, for each vertex, its
 features (centralities) and its label. Right now it contains 
 the features only.
 """
+if ignore_missing_features:
+    numeric_feature_columns = [col for col in numeric_feature_columns if col in data_df.columns]
+    std_feature_columns = [col for col in std_feature_columns if col in data_df.columns]
+    categorical_feature_columns = [col for col in categorical_feature_columns if col in data_df.columns]
 # Standardize features
-if std_feature_columns is not None:
+if std_feature_columns is not None and len(std_feature_columns) > 0:
     data_df[std_feature_columns] = StandardScaler().fit_transform(data_df[std_feature_columns])
 # Add node type as an attribute
 # Add the columns 'node_type_cols' instead of 'node_type', which are one-hot-encodings of 'node_type' values
@@ -129,6 +137,8 @@ Number of times we will execute the pipeline
 all_features = numeric_feature_columns+std_feature_columns+[cols for _, cols in  ohe_feature_columns]
 if powerset_features:
     feature_sets = powerset(all_features)
+elif individual_features:
+    feature_sets = [[feature] for feature in all_features]
 else:
     feature_sets = [all_features] 
 for sub_features in feature_sets:
