@@ -305,17 +305,24 @@ this is the column that contains tha label (anomaly or not) of each vertex
 """
 labels = ['label'] 
 
+best_aucroc = -np.inf
+best_top_k = None  
+best_method = None  
+best_features = None 
 
+if len(sys.argv) < 3:
+    print("Pass the output file path as the last parameter")
+output_file = sys.argv[2]
 for method_name, method in [
-        ('ranking', direct_softmax),
-        ('reverse_ranking', direct_softmax_inv),
-        ('LR', LR),
-        ('LR_std', LR_std),
+        #('ranking', direct_softmax),
+        #('reverse_ranking', direct_softmax_inv),
+        #('LR', LR),
+        #('LR_std', LR_std),
+        #('SVM', SVM),
+        #('SVM_std', SVM_std),
         ('RF', RF),
-        ('RF_std', RF_std),
-        ('IsolationForest', isolation_forest_method),
-        ('SVM_std', SVM_std),
-        ('SVM', SVM),
+        #('RF_std', RF_std),
+        #('IsolationForest', isolation_forest_method),
         #('OSVM', OSVM),
         #('OSVM_std', OSVM_std),
         ]:
@@ -333,16 +340,17 @@ for method_name, method in [
         We slice the data table into a table containing the features of nodes, 
         and one containing the label of each node
         """
-        feature_df = data_df[list(sub_features)] 
+        feature_df = data_df[['vertex'] + list(sub_features)]
         labels_df = data_df[labels]
 
         random_state = np.random.RandomState(seed)
 
-        K = 5000  # Change this to adjust the range you're evaluating
+        K = 100  # Change this to adjust the range you're evaluating
 
         success_count = 0  # To count successful iterations where an anomaly is in the top K
         precision_list = []  # To store precision at K for each iteration
         recall_list = []  # To store recall at K for each iteration
+        aucroc_list = []
 
         for i in range(num_iterations):
             """
@@ -355,7 +363,12 @@ for method_name, method in [
             This function must take the train and test data and return a score for each vertex in the 
             test set in [0,1]. The higher the score of a node the more likely it is to be an anomaly
             """
-            y_prob, y_pred = method(X_train, X_test, y_train, y_test, std_cols)
+            y_prob, y_pred = method(
+                X_train.drop(columns=['vertex']),
+                X_test.drop(columns=['vertex']),
+                y_train,
+                y_test
+            )
             """
             Evaluation: this function will determine how close anomalies are to the top of the ranking.
             A score of 1 means your model puts all the anomalies at the top.
@@ -364,7 +377,10 @@ for method_name, method in [
             #for k in np.arange(1000, int(y_test.shape[0]/10),1000) :
             #    recall_at_k = eval_recall_at_k(label=y_test, score=X_test_score, k=k)
             #    print(f"Recall at {k}: {recall_at_k.item()}")
-            stats.append(evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob))
+            eval_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
+            stats.append(eval_stats)
+            aucroc = eval_stats['aucroc']
+            aucroc_list.append(aucroc)
 
             # Extract top K nodes for the test set
             X_test = X_test.copy() 
@@ -384,6 +400,27 @@ for method_name, method in [
             print(f"Iteration {i + 1}:")
             print(f"Precision@{K}: {precision_at_k:.3f}")
             print(f"Recall@{K}: {recall_at_k:.3f}")
+
+
+        aucroc_array = np.array(aucroc_list)
+        valid_aucroc = aucroc_array[~np.isnan(aucroc_array)]
+
+        if len(valid_aucroc) > 0:
+            avg_aucroc = np.mean(valid_aucroc)
+        else:
+            avg_aucroc = np.nan
+
+        if not np.isnan(avg_aucroc) and avg_aucroc > best_aucroc:
+            best_aucroc = avg_aucroc
+            best_top_k = top_k.copy()
+            best_method = method_name
+            best_features = sub_features
+        
+        if best_top_k is not None:
+            best_top_k.to_csv('topk.csv', index=False)
+            print(f"Saved top K nodes from method '{best_method}' with features {best_features} achieving best AUC ROC: {best_aucroc}")
+        else:
+            print("No top K nodes to save.")
 
         success_rate = success_count / num_iterations  # Success Rate: % of iterations with anomaly in top K
         avg_precision = np.mean(precision_list)  # Average Precision@K across iterations
