@@ -88,7 +88,7 @@ def extract_ego_network(edges, source_col, target_col, node, d, directed, sample
     indices = pd.Index([], dtype=edges.index.dtype)
     not_ego_network = edges.copy()
     depth = 0
-    while depth < d and (len(indices) < sample_size):
+    while depth < d and (len(indices) < samples_left):
                        #for _ in range(d):
         # find all the edges leaving or entering current nodes in the ego network -- sample from that set
         new_edges = not_ego_network[not_ego_network[source_col].isin(curr)].index
@@ -238,7 +238,7 @@ def process_node(nodes, node_id_col, node_label_col, edges, source_col, target_c
     results = defaultdict(list)
     for sample in range(num_samples):
         s = time()
-        ego_network = sampling_method(edges, source_col, target_col, node, d, directed)
+        ego_network = sampling_method(edges=edges, source_col=source_col, target_col=target_col, node=node, d=d, directed=directed)
         #ego_network = sampling_method(ego_network, node)
         ego_network_nodes = get_nodes(ego_network, source_col, target_col)
         ego_network_nodes_df = nodes[nodes[node_id_col].isin(ego_network_nodes)]

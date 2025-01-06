@@ -81,8 +81,6 @@ def read_offshore(cache_path, fill_na_sourceID=True, drop_duplicates=True, dupli
             raise ValueError(f"The columns {duplicate_removal_key} are not in the relationships table")
         relationships = relationships.drop_duplicates(subset=duplicate_removal_key, ignore_index=True)
     if fill_na_sourceID:
-        print(f"size {relationships.shape[0]}")
-        print(f"size {relationships.shape[0]}")
         # fill na sources according to start_sourceID
         relationships['sourceID'] = relationships['sourceID'].fillna(relationships['start_sourceID'])
         # Add a new row for each  
