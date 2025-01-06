@@ -30,6 +30,12 @@ Reads an ELFNLF dataset and does anomaly detection on it using a GNN method.
 #### Requirments
 Python 3.9, `pandas`, `scikit-learn`.
 
+### `sg_main_mpi.py`
+Calculates subgraph counts of an ELFNLF dataset using query graphs stored in a directory.
+To execute this on SLURM, you can use the sg_mpi.sbatch script and pass it whatever parameters you'd pass sg_main_mpi.py.
+#### Requirments
+Python 3.9, openmpi, `pandas`, `scikit-learn`, `mpi4py`.
+
 ## Installing requirements
 Tested on Python 3.9.
 
