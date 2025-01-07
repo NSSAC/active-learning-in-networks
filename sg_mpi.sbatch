@@ -11,7 +11,7 @@
 
 # charge code
 #SBATCH -A nssac_students
-#SBATCH --output=slurm/sg%j.out
+#SBATCH --output=/home/nmm2uy/icij/slurm/sg%j.out
 
 # Initialize shell for mamba
 source ~/.bashrc
@@ -34,5 +34,5 @@ export UCX_IB_FORK_INIT=n
 
 command="$@"
 echo "Params: $command"
-srun --kill-on-bad-exit=1 python sg_main_mpi.py $command
+srun --kill-on-bad-exit=1 python /home/nmm2uy/icij/sg_main_mpi.py $command
 #srun --kill-on-bad-exit=1 python sg_main_mpi.py --edges_file ~/icij-data/ --output sg/panama_mpi_32.csv --sample_size 32 
