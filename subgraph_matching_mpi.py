@@ -4,7 +4,7 @@ import tempfile
 import numpy as np
 import os
 from mpi4py import MPI
-from subgraph_matching import verify_graphs, process_node
+from subgraph_matching import verify_graphs, process_node, process_node_evoke
 
 
 def sub_match_embedding_worker(edges, source_col, target_col, nodes_df, node_id_col, node_label_col, query_graphs_folder, d, sampling_method, num_samples, averaging_method, rank, comm, freq=200):
@@ -24,7 +24,7 @@ def sub_match_embedding_worker(edges, source_col, target_col, nodes_df, node_id_
     print(f"Worker {rank} done", flush=True)
 
 
-def sub_match_embedding_worker_load_balancing(edges, source_col, target_col, nodes_df, node_id_col, node_label_col, query_graphs_folder, d, sampling_method, num_samples, averaging_method, rank, w2m_comm, m2w_comm):
+def sub_match_embedding_worker_load_balancing(edges, source_col, target_col, nodes_df, node_id_col, node_label_col, query_graphs_folder, d, sampling_method, num_samples, averaging_method, rank, w2m_comm, m2w_comm, num_cpus_per_worker):
     start = time()
     total_wait_time = total_process_time = total_send_time = 0
     assert verify_graphs(query_graphs_folder), f"Query graphs in {query_graphs_folder} invalid"
@@ -39,7 +39,7 @@ def sub_match_embedding_worker_load_balancing(edges, source_col, target_col, nod
             #    start_time = time()
             for i, node in enumerate(nodes):
                 #print(f"{rank}: node {node} ({i}/{len(nodes)})", flush=True)
-                results[node] = process_node(nodes=nodes_df, node_id_col=node_id_col, node_label_col=node_label_col, edges=edges, source_col=source_col, target_col=target_col, node=node, d=d, directed=False, query_graphs_folder=query_graphs_folder, tmp_folder=temp_dir, sampling_method=sampling_method, num_samples=num_samples, averaging_method=averaging_method)
+                results[node] = process_node_evoke(nodes=nodes_df, node_id_col=node_id_col, node_label_col=node_label_col, edges=edges, source_col=source_col, target_col=target_col, node=node, d=d, directed=False, query_graphs_folder=query_graphs_folder, tmp_folder=temp_dir, sampling_method=sampling_method, num_samples=num_samples, averaging_method=averaging_method, num_workers=num_cpus_per_worker)
                 #print(f"{rank}: node {node} ({i}/{len(nodes)}) done", flush=True)
 
             send_start = time()

@@ -5,6 +5,7 @@ from subgraph_matching import extract_ego_network
 from subgraph_matching_mpi import sub_match_embedding_worker_load_balancing, sub_match_embedding_master_load_balancing
 import numpy as np
 from mpi4py import MPI
+import os
 
 parser = argparse.ArgumentParser(description='Description of your program')
 parser.add_argument('--edges_file', help='Path to the edge list', required=True)
@@ -28,7 +29,8 @@ node_id_col_label = args.node_id_col_label
 source_col_label = args.source_col_label
 target_col_label = args.target_col_label
 query_graphs_folder = args.query_graphs_folder
-edges = pd.read_csv(edges_file)
+cpus_per_task = os.environ.get('SLURM_CPUS_PER_TASK', 1)
+edges = pd.read_csv(edges_file)[[source_col_label, target_col_label]]
 nodes = pd.read_csv(nodes_file)
 nodes_df = pd.DataFrame([[n, 0] for n in nodes[node_id_col_label]], columns=[node_id_col_label, 'label'])
 output_intermediate = output+'.json'
@@ -65,5 +67,6 @@ else:
         num_samples=1,
         m2w_comm=m2w_comm,
         w2m_comm=w2m_comm,
-        rank=rank
+        rank=rank,
+        num_cpus_per_worker=cpus_per_task
         )

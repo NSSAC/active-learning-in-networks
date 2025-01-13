@@ -48,12 +48,12 @@ print(yaml.dump(vars(args)))
 print("End parameters")
 
 features_files = args.features_files
-categorical_feature_columns = args.categorical_feature_columns
 node_id_col_label = args.node_id_col_label
 blacklist_file = args.blacklist_file
 output = args.output
-numeric_feature_columns = args.numeric_feature_columns
-std_feature_columns = args.std_feature_columns
+categorical_feature_columns = args.categorical_feature_columns if args.categorical_feature_columns is not None else []
+numeric_feature_columns = args.numeric_feature_columns if args.numeric_feature_columns is not None else []
+std_feature_columns = args.std_feature_columns if args.std_feature_columns is not None else []
 powerset_features = args.powerset_features
 individual_features = args.individual_features
 ignore_missing_features = args.ignore_missing_features

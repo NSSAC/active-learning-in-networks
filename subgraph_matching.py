@@ -166,17 +166,28 @@ def get_degree(edges, source_col, target_col, node):
    # Get edges where node appears in either column
    mask = (edges[source_col] == node) | (edges[target_col] == node)
    return mask.sum()
-def canonicalize_edges(edges, source_col, target_col):
+def canonicalize_edges(edges, source_col, target_col, remove_selfloops=False):
     # Make source be the smaller node ID 
     swapped = edges[edges[source_col] > edges[target_col]]
     swapped = swapped.rename(columns={
         source_col: target_col,
         target_col: source_col
     })
-    
-    not_swapped = edges[edges[source_col] <= edges[target_col]]
+    if remove_selfloops:   
+        not_swapped = edges[edges[source_col] < edges[target_col]]
+    else:
+        not_swapped = edges[edges[source_col] <= edges[target_col]]
     
     return pd.concat([not_swapped, swapped]).drop_duplicates()
+def write_evoke_graph(nodes, node_id_col, node_label_col, edges, source_col, target_col, file_path):
+    edges = canonicalize_edges(edges, source_col, target_col, remove_selfloops=True)
+    with open(file_path, 'w') as fout:
+        fout.write(f'{nodes.shape[0]} {edges.shape[0]}\n')
+        name_map = {}
+        for i, (label, nid) in enumerate(zip(nodes[node_label_col], nodes[node_id_col])):
+            name_map[nid] = i
+        for u, v in zip(edges[source_col], edges[target_col]):
+            fout.write(f'{name_map[u]} {name_map[v]}\n')
 def write_SubgraphMatching_graph(nodes, node_id_col, node_label_col, edges, source_col, target_col, file_path):
     edges = canonicalize_edges(edges, source_col, target_col)
     with open(file_path, 'w') as fout:
@@ -189,7 +200,65 @@ def write_SubgraphMatching_graph(nodes, node_id_col, node_label_col, edges, sour
             fout.write(f'e {name_map[u]} {name_map[v]}\n')
 def get_nodes(edges, source_col, target_col):
     return pd.concat([edges[source_col], edges[target_col]], axis=0).unique()
-def get_subgraph_matching_count(node, graph_path, query_graph_path):
+def get_subgraph_matching_count_evoke(node, graph_path, query_graph_path, num_workers=1):
+    executable = '/home/nmm2uy/orbit-counting/exe/count_five'
+    m =  {
+  "3": {
+    "Wedge": 4,
+    "Triangle": 5
+  },
+  "4": {
+    "3-star": 11,
+    "3-path": 12,
+    "Tailed triangle": 13,
+    "4-cycle": 14,
+    "Diamond": 15,
+    "4-clique": 16
+  },
+  "5": {
+    "4-star": 30,
+    "Prong": 31,
+    "4-path": 32,
+    "Forktailed-tri": 33,
+    "Lontailed-tri": 34,
+    "Doubletailed-tri": 35,
+    "Tailed-4-cycle": 36,
+    "5-cycle": 37,
+    "Hourglass": 38,
+    "Cobra": 39,
+    "Stingray": 40,
+    "Hatted-4-cycle": 41,
+    "3-wedge-col": 42,
+    "3-tri-collision": 43,
+    "Tailed-4-clique": 44,
+    "Triangle-strip": 45,
+    "Diamond-wed-col": 46,
+    "4-wheel": 47,
+    "Hatted-4-clique": 48,
+    "Almost-5-clique": 49,
+    "5-clique": 50
+  }
+}
+    output_file = graph_path+'.out'
+    command = [executable, graph_path, output_file]
+    _ = subprocess.run(
+        command,
+        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+    )
+    results = {}
+    with open(output_file, 'r') as fin:
+        lines = list(fin.readlines())
+        for d in m.values():
+            for name, idx in d.items():
+                results[name] = float(lines[idx])
+    os.remove(output_file)
+    return results
+
+
+
+
+def get_subgraph_matching_count(node, graph_path, query_graph_path, num_workers=1):
     executable = '/home/nmm2uy/SubgraphMatching/build/matching/SubgraphMatching.out'
     #process = subprocess.Popen(
     #    [executable, '-d', graph_path, '-q', query_graph_path] + "-filter GQL -order GQL -engine LFTJ -num MAX".split(' '),
@@ -218,12 +287,16 @@ def get_subgraph_matching_count(node, graph_path, query_graph_path):
     #    # Check if process has finished
     #    if process.poll() is not None:
     #        break
+    command = ' '.join([executable, '-d', graph_path, '-q', query_graph_path, '-n', str(num_workers)] + " -filter GQL -order GQL -engine LFTJ -num MAX".split(' '))
+    print(f"counts for {node} graph {query_graph_path} with command {command}", flush=True)
+    s = time()
     result = subprocess.run(
-        [executable, '-d', graph_path, '-q', query_graph_path] + "-filter GQL -order GQL -engine LFTJ -num MAX -n 1".split(' '),
+        [executable, '-d', graph_path, '-q', query_graph_path, '-n', str(num_workers)] + " -filter GQL -order GQL -engine LFTJ -num MAX".split(' '),
         capture_output=True,
         text=True  # This gets string output instead of bytes
     )
     lines = [l for l in result.stdout.split('\n') if l.startswith('#Embeddings')]
+    print(f"Finished {node} of {query_graph_path} in {time()-s:.2f}")
     if len(lines) !=1:
         #print(f"Error while matching {graph_path} with query {query_graph_path}:\n{result}")
         matches = -1
@@ -234,7 +307,33 @@ def get_subgraph_matching_count(node, graph_path, query_graph_path):
 timers = defaultdict(float)
 from time import time, sleep
 
-def process_node(nodes, node_id_col, node_label_col, edges, source_col, target_col, node, d, directed, query_graphs_folder, tmp_folder, sampling_method, num_samples, averaging_method):
+def process_node_evoke(nodes, node_id_col, node_label_col, edges, source_col, target_col, node, d, directed, query_graphs_folder, tmp_folder, sampling_method, num_samples, averaging_method, write_egonetwork_method=write_evoke_graph, num_workers=1):
+    for sample in range(num_samples):
+        s = time()
+        ego_network = sampling_method(edges=edges, source_col=source_col, target_col=target_col, node=node, d=d, directed=directed)
+        #ego_network = sampling_method(ego_network, node)
+        ego_network_nodes = get_nodes(ego_network, source_col, target_col)
+        ego_network_nodes_df = nodes[nodes[node_id_col].isin(ego_network_nodes)]
+        timers['ego_network_generation'] = time()-s
+        #string = f"Node {i+1}/{nodes.shape[0]}: "+f"|V|: {ego_network_nodes_df.shape[0]}, |E|: {ego_network.shape[0]}"
+        #print(string, end='\r')
+        graph_path = os.path.join(tmp_folder, f'node{node}_{d}')
+        s = time()
+        write_egonetwork_method(ego_network_nodes_df, node_id_col=node_id_col, node_label_col=node_label_col, edges=ego_network, source_col=source_col, target_col=target_col, file_path=graph_path)
+        timers['disk_write'] = time()-s
+        #num_queries = len(list(os.listdir(query_graphs_folder)))
+        results = get_subgraph_matching_count_evoke(node, graph_path, query_graphs_folder, num_workers=num_workers)
+        s = time()
+        timers['queries'] = time()-s
+        timers['samples'] +=1
+    results = {key: averaging_method(values) for key, values in results.items()}
+    # ATTENTION -- SAMPLES OVERWRITE EACH OTHER -- CHECK THIS IF PARALLELIZING
+    os.remove(graph_path)
+    del ego_network
+    del ego_network_nodes
+    del ego_network_nodes_df
+    return results
+def process_node(nodes, node_id_col, node_label_col, edges, source_col, target_col, node, d, directed, query_graphs_folder, tmp_folder, sampling_method, num_samples, averaging_method, write_egonetwork_method=write_SubgraphMatching_graph, num_workers=1, get_subgraph_count=get_subgraph_matching_count):
     results = defaultdict(list)
     for sample in range(num_samples):
         s = time()
@@ -247,13 +346,13 @@ def process_node(nodes, node_id_col, node_label_col, edges, source_col, target_c
         #print(string, end='\r')
         graph_path = os.path.join(tmp_folder, f'node{node}_{d}')
         s = time()
-        write_SubgraphMatching_graph(ego_network_nodes_df, node_id_col=node_id_col, node_label_col=node_label_col, edges=ego_network, source_col=source_col, target_col=target_col, file_path=graph_path)
+        write_egonetwork_method(ego_network_nodes_df, node_id_col=node_id_col, node_label_col=node_label_col, edges=ego_network, source_col=source_col, target_col=target_col, file_path=graph_path)
         timers['disk_write'] = time()-s
         #num_queries = len(list(os.listdir(query_graphs_folder)))
         s = time()
         for qi, query_file in enumerate(os.listdir(query_graphs_folder)):
             query_file_path = os.path.join(query_graphs_folder, query_file)
-            results[query_file].append(get_subgraph_matching_count(node, graph_path, query_file_path))
+            results[query_file].append(get_subgraph_count(node, graph_path, query_file_path, num_workers=num_workers))
             #print(string+f": {qi+1}/{num_queries} - {query_file_path}", end='\r')
         timers['queries'] = time()-s
         timers['samples'] +=1
@@ -390,34 +489,37 @@ def print_memory_usage(signum, frame):
     print(output)
 
 if __name__=='__main__':
-    source_col, target_col = 'source', 'target'
-    node_id_col, node_label_col = 'id', 'label'
-    #global GLOBAL_POOL
-    #GLOBAL_POOL = SerialFakePool()
-    source_col, target_col = 'source', 'target'
-    edges = pd.DataFrame([[1,2], [2,3], [1,4], [4, 5], [4,2], [5,7], [3,7], [3, 8], [2,9], [9,1], [4,9], [3,5]], columns=[source_col,target_col])
-    nodes_df = pd.DataFrame([[u, 0] for u in pd.concat([edges[source_col], edges[target_col]], axis=0).unique()], columns=[node_id_col, node_label_col])
-    g = extract_ego_network(edges, source_col, target_col, 1, 2, False, sample_size=2)
-    g = extract_ego_network(edges, source_col, target_col, 1, 2, False, sample_size=3)
-    g = extract_ego_network(edges, source_col, target_col, 1, 2, False, sample_size=4)
-    g = extract_ego_network(edges, source_col, target_col, 1, 3, False, sample_size=4)
-    g = extract_ego_network(edges, source_col, target_col, 1, 3, False, sample_size=7)
-    g = extract_ego_network(edges, source_col, target_col, 1, 3, False, sample_size=8)
-    g = extract_ego_network(edges, source_col, target_col, 1, 3, False, sample_size=9)
-    ego_network_nodes_df = pd.DataFrame([[u, 0] for u in get_nodes(g, source_col, target_col)], columns=[node_id_col, node_label_col])
-    path='test'
-    write_SubgraphMatching_graph(ego_network_nodes_df, node_id_col=node_id_col, node_label_col=node_label_col, edges=g, source_col=source_col, target_col=target_col, file_path=path)
-    matches = get_subgraph_matching_count(3, path, 'query_graphs/3_1.graph')
-    results = process_node(nodes_df, node_id_col, node_label_col, g, source_col, target_col, 1, 2, False, 'query_graphs', 'tmp', num_samples=1, sampling_method=partial(extract_ego_network, sample_size=3), averaging_method=lambda x : int(np.mean(x)), i=0)
-    print(results)
-    ##pdb.set_trace()
-    #global GLOBAL_POOL
-    #GLOBAL_POOL = SerialFakePool()
-    #source_col, target_col = 'source', 'target'
-    #node_id_col, node_label_col = 'id', 'label'
-    #edges = pd.DataFrame([[1,2], [2,3], [1,4], [4, 5], [4,2], [5,7], [3,7], [3, 8], [2,9], [9,1]], columns=[source_col,target_col])
-    #nodes_df = pd.DataFrame([[u, 0] for u in get_nodes(edges, source_col, target_col)], columns=[node_id_col, node_label_col])
-    pdb.set_trace()
-    df = get_sub_match_embedding(edges, source_col, target_col, nodes_df, node_id_col, node_label_col, 'query_graphs', 1, d=2, sampling_method=partial(extract_ego_network, sample_size=3), averaging_method=lambda x : int(np.mean(x)), num_samples=1)
+    source_col, target_col = 'source_id', 'target_id'
+    node_id_col, node_label_col = 'node_id', 'label'
+    #edges = pd.DataFrame([[1,2], [2,3], [1,4], [4, 5], [4,2], [5,7], [3,7], [3, 8], [2,9], [9,1], [4,9], [3,5]], columns=[source_col,target_col])
+    #nodes_df = pd.DataFrame([[u, 0] for u in pd.concat([edges[source_col], edges[target_col]], axis=0).unique()], columns=[node_id_col, node_label_col])
+    #g = extract_ego_network(edges, source_col, target_col, 1, 2, False, sample_size=2)
+    #g = extract_ego_network(edges, source_col, target_col, 1, 2, False, sample_size=3)
+    #g = extract_ego_network(edges, source_col, target_col, 1, 2, False, sample_size=4)
+    #g = extract_ego_network(edges, source_col, target_col, 1, 3, False, sample_size=4)
+    #g = extract_ego_network(edges, source_col, target_col, 1, 3, False, sample_size=7)
+    #g = extract_ego_network(edges, source_col, target_col, 1, 3, False, sample_size=8)
+    #g = extract_ego_network(edges, source_col, target_col, 1, 3, False, sample_size=-1)
+    #ego_network_nodes_df = pd.DataFrame([[u, 0] for u in get_nodes(g, source_col, target_col)], columns=[node_id_col, node_label_col])
+    #path='test'
+    #write_SubgraphMatching_graph(ego_network_nodes_df, node_id_col=node_id_col, node_label_col=node_label_col, edges=g, source_col=source_col, target_col=target_col, file_path=path)
+    #write_evoke_graph(ego_network_nodes_df, node_id_col=node_id_col, node_label_col=node_label_col, edges=g, source_col=source_col, target_col=target_col, file_path=path)
+    ##matches = get_subgraph_matching_count(3, path, 'query_graphs/3_1.graph')
+    #matches = get_subgraph_matching_count(3, path, 'query_graphs/3_1.graph')
+    #get_subgraph_matching_count_evoke(3, path, 'query_graphs/3_1.graph')
+    #results = process_node(nodes_df, node_id_col, node_label_col, g, source_col, target_col, 1, 2, False, 'query_graphs', 'tmp', num_samples=1, sampling_method=partial(extract_ego_network, sample_size=3), averaging_method=lambda x : int(np.mean(x)))
+    #results_evoke = process_node_evoke(nodes_df, node_id_col, node_label_col, edges, source_col, target_col, 1, 2, False, 'query_graphs', 'tmp', num_samples=1, sampling_method=partial(extract_ego_network, sample_size=-1), averaging_method=lambda x : int(np.mean(x)))
+    #print(results)
+    ##global GLOBAL_POOL
+    ##GLOBAL_POOL = SerialFakePool()
+    ##source_col, target_col = 'source', 'target'
+    ##node_id_col, node_label_col = 'id', 'label'
+    ##edges = pd.DataFrame([[1,2], [2,3], [1,4], [4, 5], [4,2], [5,7], [3,7], [3, 8], [2,9], [9,1]], columns=[source_col,target_col])
+    ##nodes_df = pd.DataFrame([[u, 0] for u in get_nodes(edges, source_col, target_col)], columns=[node_id_col, node_label_col])
+    ##df = get_sub_match_embedding(edges, source_col, target_col, nodes_df, node_id_col, node_label_col, 'query_graphs', 1, d=2, sampling_method=partial(extract_ego_network, sample_size=3), averaging_method=lambda x : int(np.mean(x)), num_samples=1)
+    edges = pd.read_csv('~/ell-data/addraddr_dedup/edges.csv')[[source_col, target_col]]
+    nodes = pd.read_csv('~/ell-data/addraddr_dedup/nodes.csv')
+    nodes_df = pd.DataFrame([[n, 0] for n in nodes[node_id_col]], columns=[node_id_col, 'label'])
+    results_evoke = process_node_evoke(nodes_df, node_id_col, node_label_col, edges, source_col, target_col, '17dpfbnkKEx9ege3e9tCwBNNtAi6z1seRs', 2, False, 'query_graphs', 'tmp', num_samples=1, sampling_method=partial(extract_ego_network, sample_size=-1), averaging_method=lambda x : int(np.mean(x)))
 
 # Read the offshore dataset
