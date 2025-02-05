@@ -6,7 +6,8 @@ import scipy as sc
 from sklearn.linear_model import LogisticRegression
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, MinMaxScaler
+from sklearn.neighbors import LocalOutlierFactor
 """
 This will make higher scores more likely to be anomlaies
 """
@@ -64,6 +65,50 @@ def RF_std(X_train, X_test, y_train, y_test, std_columns):
     y_prob = pipe.predict_proba(X_test)[:,1]
     return y_prob, y_pred
 
+def lof_std(X_train, X_test, y_train, y_test, std_cols):
+    """
+    Train an Isolation Forest model on the training data and use it for anomaly detection
+    """
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_cols)],
+        remainder='passthrough'
+)
+
+    X_train_scaled = column_transformer.fit_transform(X_train) 
+    X_test_scaled = column_transformer.transform(X_test) 
+    model = LocalOutlierFactor(contamination='auto')
+    y_pred = model.fit_predict(np.concatenate([X_train_scaled, X_test_scaled],axis = 0))
+    y_pred = np.where(y_pred == -1, 1, 0)[X_train_scaled.shape[0]:]
+
+    #y_scores = model.decision_function(X_test_scaled)
+    y_scores = model.negative_outlier_factor_[X_train_scaled.shape[0]:]
+    y_scores = MinMaxScaler().fit_transform(y_scores.reshape(-1,1))
+
+    return y_scores, y_pred
+
+def isolation_forest_method_std(X_train, X_test, y_train, y_test, std_cols):
+    """
+    Train an Isolation Forest model on the training data and use it for anomaly detection
+    """
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_cols)],
+        remainder='passthrough'
+)
+
+    X_train_scaled = column_transformer.fit_transform(X_train) 
+    X_test_scaled = column_transformer.transform(X_test) 
+    contamination = float(turn_to_ndarray(y_train).mean()) # Proportion of anomalies in the training data
+
+    model = IsolationForest(contamination=contamination)
+    model.fit(np.concatenate([X_train_scaled, X_test_scaled],axis = 0))
+
+    y_scores = model.decision_function(X_test_scaled)
+    y_pred = model.predict(X_test_scaled)
+    y_pred = np.where(y_pred == -1, 1, 0)
+
+    return y_scores, y_pred
+
+
 def isolation_forest_method(X_train, X_test, y_train, y_test, std_cols):
     """
     Train an Isolation Forest model on the training data and use it for anomaly detection
@@ -106,7 +151,6 @@ def OSVM_std(X_train, X_test, y_train, y_test, std_columns):
 )
     pipe = Pipeline([
         ('preprocessor', column_transformer),
-        ('scaler', StandardScaler()),
         ('classifier', OneClassSVM())
     ])
 
@@ -141,7 +185,7 @@ def SVM_std(X_train, X_test, y_train, y_test, std_columns):
         remainder='passthrough'
 )
     pipe = Pipeline([
-        ('scaler', StandardScaler()),
+        ('scaler', column_transformer ),
         ('classifier', SVC(probability=True))
     ])
 
@@ -177,7 +221,7 @@ def LR_std(X_train, X_test, y_train, y_test, std_columns):
         remainder='passthrough'
 )
     pipe = Pipeline([
-        ('scaler', StandardScaler()),
+        ('scaler', column_transformer),
         ('classifier', LogisticRegression())
     ])
 

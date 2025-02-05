@@ -4,7 +4,7 @@ import json
 import yaml
 
 from sklearn.model_selection import train_test_split
-from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, direct_softmax, direct_softmax_inv
+from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 
 from utils import evaluate_predictions, powerset, change_to_ohe, flatten
 
@@ -18,7 +18,11 @@ methods = {
         'RF': RF,
         'RF_std': RF_std,
         'isolation_forest': isolation_forest_method,
+        'isolation_forest_std': isolation_forest_method_std,
+        'lof_std': lof_std,
         'ranking': direct_softmax,
+        'OSVM': OSVM,
+        'OSVM_std': OSVM_std,
         'reverse_ranking': direct_softmax_inv,
         }
 
@@ -181,20 +185,20 @@ for sub_features in feature_sets:
         precision_list.append(precision_at_k)
         recall_list.append(recall_at_k)
 
-        print(f"Iteration {i + 1}:")
-        print(f"Precision@{K}: {precision_at_k:.3f}")
-        print(f"Recall@{K}: {recall_at_k:.3f}")
+        #print(f"Iteration {i + 1}:")
+        #print(f"Precision@{K}: {precision_at_k:.3f}")
+        #print(f"Recall@{K}: {recall_at_k:.3f}")
 
     success_rate = success_count / num_iterations  # Success Rate: % of iterations with anomaly in top K
     avg_precision = np.mean(precision_list)  # Average Precision@K across iterations
     avg_recall = np.mean(recall_list)  # Average Recall@K across iterations
 
-    print(f"Success Rate (Anomaly in Top {K}): {success_rate * 100:.2f}%")
-    print(f"Average Precision@{K}: {avg_precision:.3f}")
-    print(f"Average Recall@{K}: {avg_recall:.3f}")
+    #print(f"Success Rate (Anomaly in Top {K}): {success_rate * 100:.2f}%")
+    #print(f"Average Precision@{K}: {avg_precision:.3f}")
+    #print(f"Average Recall@{K}: {avg_recall:.3f}")
     
     stats = {key: np.mean([d[key] for d in stats]) for key in stats[0].keys()}
-    print(f"{method_name}: {stats['aucroc']}")
+    print(f"{method_name}: AUCROC={stats['aucroc']:.4f} Precision={stats['anom_precision']:.4f} Recall={stats['anom_recall']:.4f}")
     with open(output, 'a') as fout:
         fout.write(json.dumps({
             **stats,

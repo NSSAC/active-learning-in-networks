@@ -7,9 +7,10 @@ import os
 import json
 import zipfile
 from urllib import request
-from sklearn.metrics import roc_auc_score, precision_score, recall_score, confusion_matrix, accuracy_score
+from sklearn.metrics import roc_auc_score, precision_score, recall_score, confusion_matrix, accuracy_score, f1_score
 
-from blacklist import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes, generate_blacklist_from_config
+from blacklist_opensanctions import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes, generate_blacklist_from_config
+
 
 SOURCES_PREFIX=['Bahamas Leaks', 'Offshore Leaks', 'Panama Papers', 'Pandora Papers', 'Paradise Papers']
 def flatten(original_list):
@@ -158,6 +159,7 @@ def evaluate_predictions(y_true, y_score, y_prob, y_pred):
     for label, (true, pred, prob) in [('anom', (y_true, y_pred, y_prob)), ('nonanon', (inv_y_true, inv_y_pred, inv_y_prob))]:
         stats[f'{label}_precision'] = precision_score(y_true=true, y_pred=pred, zero_division=0)
         stats[f'{label}_recall'] = recall_score(y_true=true, y_pred=pred)
+        stats[f'{label}_f1'] = f1_score(y_true=true, y_pred=pred)
 
         tn, fp, fn, tp = confusion_matrix(y_true=true, y_pred=pred).ravel()
         stats[f'{label}_TN'] = tn
@@ -171,3 +173,23 @@ def change_to_ohe(df, col):
     if set(vals).intersection(set(df.columns.tolist())):
         raise ValueError("A value in the categorical column already exists as a column in the df")
     return df.join(pd.get_dummies(df['node_type']).astype(int)).drop(labels=[col], axis=1), vals
+
+def dumb_perturb_flip(X_train, y_train, perturb_count, random_state):
+    # Randomly flips 'k' 1s in the y_train array to 0
+    X_train = turn_to_ndarray(X_train)
+    y_train = turn_to_ndarray(y_train)
+    ones = np.where(y_train == 1)[0]
+    perturbed_idx = random_state.choice(ones, size=perturb_count, replace=False)
+    y_train[perturbed_idx] = 0
+    return X_train, y_train
+if __name__ == ' __main__':
+    rows  = 100
+    x = np.ndarray((rows, 20))
+    y = np.random.randint(0, 2, size=(rows, 1))
+    random_state = np.random.randomState(10)
+    for i in np.random.randint(low=5, high=70 + 1, size=10):
+        new_x, new_y = dumb_perturb_flip(x, y, i, random_state)
+        unuequal = np.where(y != new_y)[0]
+        assert(all([y[j] == new_y[j] for j in unuequal]))
+        
+
