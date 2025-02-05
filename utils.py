@@ -177,21 +177,31 @@ def change_to_ohe(df, col):
 
 def dumb_perturb_flip(X_train, y_train, perturb_count, random_state):
     # Randomly flips 'k' 1s in the y_train array to 0
-    X_train = turn_to_ndarray(X_train).copy()
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
     y_train = turn_to_ndarray(y_train).copy()
     ones = np.where(y_train == 1)[0]
     print(f"Number of 1's: {ones.shape}. Perturb_count: {perturb_count}")
-    perturbed_idx = random_state.choice(ones, size=perturb_count, replace=False)
-    y_train[perturbed_idx] = 0
+    if perturb_count > ones.shape[0]:
+        print("Setting all ones to 0")
+        y_train[ones] = 0
+    elif perturb_count > 0:
+        perturbed_idx = random_state.choice(ones, size=perturb_count, replace=False)
+        y_train[perturbed_idx] = 0
+    else:
+        print("Not perturbing")
     return X_train, y_train
-if __name__ == ' __main__':
+if __name__ == '__main__':
+    print("sss")
     rows  = 100
     x = np.ndarray((rows, 20))
     y = np.random.randint(0, 2, size=(rows, 1))
-    random_state = np.random.randomState(10)
-    for i in np.random.randint(low=5, high=70 + 1, size=10):
+    total_ones = np.sum(y)
+    random_state = np.random.RandomState(10)
+    for i in list(np.random.randint(low=5, high=70 + 1, size=10))+[0]:
         new_x, new_y = dumb_perturb_flip(x, y, i, random_state)
         unuequal = np.where(y != new_y)[0]
-        assert(all([y[j] == new_y[j] for j in unuequal]))
+        assert(unuequal.shape[0] == min(i, total_ones))
+        assert(all([new_y[j] ==0 for j in unuequal]))
         
 
