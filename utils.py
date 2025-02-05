@@ -174,11 +174,13 @@ def change_to_ohe(df, col):
         raise ValueError("A value in the categorical column already exists as a column in the df")
     return df.join(pd.get_dummies(df['node_type']).astype(int)).drop(labels=[col], axis=1), vals
 
+
 def dumb_perturb_flip(X_train, y_train, perturb_count, random_state):
     # Randomly flips 'k' 1s in the y_train array to 0
-    X_train = turn_to_ndarray(X_train)
-    y_train = turn_to_ndarray(y_train)
+    X_train = turn_to_ndarray(X_train).copy()
+    y_train = turn_to_ndarray(y_train).copy()
     ones = np.where(y_train == 1)[0]
+    print(f"Number of 1's: {ones.shape}. Perturb_count: {perturb_count}")
     perturbed_idx = random_state.choice(ones, size=perturb_count, replace=False)
     y_train[perturbed_idx] = 0
     return X_train, y_train

@@ -6,7 +6,7 @@ import yaml
 from sklearn.model_selection import train_test_split
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip 
 
 import argparse
 
@@ -29,9 +29,9 @@ methods = {
 LABEL_COL='label'
 parser = argparse.ArgumentParser(description='Description of your program')
 parser.add_argument('--features_files', nargs='+', help='File containig the centralities of the nodes', required=True)
-parser.add_argument('--numeric_feature_columns', required=False, nargs='*', default=[])
-parser.add_argument('--std_feature_columns', required=False, nargs='*', default=[])
-parser.add_argument('--categorical_feature_columns', required=False, nargs='*', default=[])
+parser.add_argument('--numeric_feature_columns', required=False, action='append', nargs='*', default=[])
+parser.add_argument('--std_feature_columns', required=False, action='append', nargs='*', default=[])
+parser.add_argument('--categorical_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--node_id_col_label', required=False, default='node_id')
 parser.add_argument('--blacklist_file', help='file containing the blacklisted nodes', required=True)
 parser.add_argument('--powerset_features', action='store_true')
@@ -48,6 +48,9 @@ parser.add_argument('--num_iterations', required=False, default=5, type=int)
 parser.add_argument('--perturb_count', required=True, type=int)
 
 args = parser.parse_args()
+args.categorical_feature_columns = flatten(args.categorical_feature_columns)
+args.numeric_feature_columns = flatten(args.numeric_feature_columns)
+args.std_feature_columns = flatten(args.std_feature_columns)
 
 print("Start parameters")
 print(yaml.dump(vars(args)))
@@ -152,6 +155,13 @@ for sub_features in feature_sets:
     is in the train and test sets
     """
     X_train, X_test, y_train, y_test = train_test_split(feature_df, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+    unique_values, counts = np.unique(y_train, return_counts=True)
+    total_length = len(y_train)
+    counts_dict = dict(zip(unique_values, counts))
+
+    print("Distribution of anomalies:")
+    print(f"Non-anomaly (0): {counts_dict.get(0, 0):,d} ({counts_dict.get(0, 0)/total_length:.3%})")
+    print(f"Anomaly (1):     {counts_dict.get(1, 0):,d} ({counts_dict.get(1, 0)/total_length:.3%})")
     """
     Put one of the functions defined abover here 
     This function must take the train and test data and return a score for each vertex in the 
@@ -166,8 +176,8 @@ for sub_features in feature_sets:
 
     for i in range(num_iterations):
         ## Perturb
-        X_train, y_train = dumb_perturb_flip(X_train=X_train, y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
-        y_prob, y_pred = method(X_train, X_test, y_train, y_test, std_cols)
+        perturbed_X_train, perturbed_y_train = dumb_perturb_flip(X_train=X_train, y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
+        y_prob, y_pred = method(perturbed_X_train, X_test, perturbed_y_train, y_test, std_cols)
         """
         Evaluation: this function will determine how close anomalies are to the top of the ranking.
         A score of 1 means your model puts all the anomalies at the top.

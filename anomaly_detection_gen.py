@@ -29,9 +29,9 @@ methods = {
 LABEL_COL='label'
 parser = argparse.ArgumentParser(description='Description of your program')
 parser.add_argument('--features_files', nargs='+', help='File containig the centralities of the nodes', required=True)
-parser.add_argument('--numeric_feature_columns', required=False, nargs='*')
-parser.add_argument('--std_feature_columns', required=False, nargs='*')
-parser.add_argument('--categorical_feature_columns', required=False, nargs='*')
+parser.add_argument('--numeric_feature_columns', required=False, action='append', nargs='*', default=[])
+parser.add_argument('--std_feature_columns', required=False, action='append', nargs='*', default=[])
+parser.add_argument('--categorical_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--node_id_col_label', required=False, default='node_id')
 parser.add_argument('--blacklist_file', help='file containing the blacklisted nodes', required=True)
 parser.add_argument('--powerset_features', action='store_true')
@@ -46,6 +46,9 @@ parser.add_argument('--seed', required=False, default=47, type=int)
 parser.add_argument('--num_iterations', required=False, default=5, type=int)
 
 args = parser.parse_args()
+args.categorical_feature_columns = flatten(args.categorical_feature_columns)
+args.numeric_feature_columns = flatten(args.numeric_feature_columns)
+args.std_feature_columns = flatten(args.std_feature_columns)
 
 print("Start parameters")
 print(yaml.dump(vars(args)))
