@@ -1,10 +1,16 @@
+from torch_geometric.utils import to_undirected
+from torch_geometric.data import Data
+import torch
 import numpy as np
 import pandas as pd
 import json
 import yaml
+from functools import partial
 
 from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
+from pygod.detector import CoLA, GAE
 
 from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip 
 
@@ -24,15 +30,22 @@ methods = {
         'OSVM': OSVM,
         'OSVM_std': OSVM_std,
         'reverse_ranking': direct_softmax_inv,
+        'CoLA': partial(CoLA),
+        'GAE': partial(GAE),
+        'GAE_s': partial(GAE, recon_s=True),
         }
+gnn_methods = ['CoLA', 'GAE', 'GAE_s']
 
 LABEL_COL='label'
 parser = argparse.ArgumentParser(description='Description of your program')
+parser.add_argument('--edges_file', help='Path to the edge list', required=True)
+parser.add_argument('--source_col_label', help='column name of the source node of an edge', required=False, default='source_id')
+parser.add_argument('--target_col_label', help='column name of the source node of an edge', required=False, default='target_id')
+parser.add_argument('--node_id_col_label', help='column name of the node ID in the produced table', required=False, default='node_id')
 parser.add_argument('--features_files', nargs='+', help='File containig the centralities of the nodes', required=True)
 parser.add_argument('--numeric_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--std_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--categorical_feature_columns', required=False, action='append', nargs='*', default=[])
-parser.add_argument('--node_id_col_label', required=False, default='node_id')
 parser.add_argument('--blacklist_file', help='file containing the blacklisted nodes', required=True)
 parser.add_argument('--powerset_features', action='store_true')
 parser.add_argument('--individual_features', action='store_true')
@@ -44,7 +57,8 @@ parser.add_argument('--method_name', help='The method used for anomaly detection
 parser.add_argument('--test_size', required=False, default=0.1, type=float)
 parser.add_argument('--train_test_seed', required=False, default=47, type=int)
 parser.add_argument('--perturb_seed', required=False, default=47, type=int)
-parser.add_argument('--num_iterations', required=False, default=5, type=int)
+parser.add_argument('--num_perturb_iterations', required=False, default=5, type=int)
+parser.add_argument('--num_train_test_iterations', required=False, default=1, type=int)
 parser.add_argument('--perturb_count', required=True, type=int)
 
 args = parser.parse_args()
@@ -56,8 +70,11 @@ print("Start parameters")
 print(yaml.dump(vars(args)))
 print("End parameters")
 
+edges_file = args.edges_file
+source_col_label = args.source_col_label
+target_col_label = args.target_col_label
+node_id_col_label = args.node_id_col_label 
 features_files = args.features_files
-node_id_col_label = args.node_id_col_label
 blacklist_file = args.blacklist_file
 output = args.output
 categorical_feature_columns = args.categorical_feature_columns
@@ -72,8 +89,14 @@ method = methods[method_name]
 test_size = args.test_size
 train_test_seed = args.train_test_seed
 perturb_seed = args.perturb_seed
-num_iterations = args.num_iterations
+num_perturb_iterations = args.num_perturb_iterations
+num_train_test_iterations = args.num_train_test_iterations
 perturb_count=args.perturb_count
+
+if method_name in gnn_methods:
+    gnn=True
+else:
+    gnn=False
 
 
 assert (individual_features and powerset_features) == False, "You can't do individual features and powerset"
@@ -81,6 +104,7 @@ assert len(set(numeric_feature_columns).intersection(set(std_feature_columns))) 
 assert len(set(numeric_feature_columns).intersection(set(categorical_feature_columns))) == 0, "A feature must either be an categorical feature or a numeric feature, not both"
 assert len(set(std_feature_columns).intersection(set(categorical_feature_columns))) == 0, "A feature must either be an categorical feature or a std feature, not both"
 
+relationships = pd.read_csv(edges_file)
 # filter out non panama papers
 """
 # Data preperation
@@ -120,10 +144,17 @@ value_counts = data_df[LABEL_COL].value_counts()
 print("Distribution of anomalies:")
 print(f"Non-anomaly (0): {value_counts[0]:,d} ({value_counts[0]/len(data_df):.3%})")
 print(f"Anomaly (1):     {value_counts[1]:,d} ({value_counts[1]/len(data_df):.3%})")
+"""
+Rename the vertices according to their index in data_df
+"""
+#data_df_copy = data_df.copy()
+data_df = data_df.reset_index(drop=True)
+vertex_to_id_map = data_df[node_id_col_label].reset_index().set_index(node_id_col_label).to_dict()['index']
+relationships[source_col_label] = relationships[source_col_label].map(vertex_to_id_map)
+relationships[target_col_label] = relationships[target_col_label].map(vertex_to_id_map)
 
-scores = []
+
 all_features = numeric_feature_columns+std_feature_columns+[cols for _, cols in  ohe_feature_columns]
-print(all_features)
 if powerset_features:
     feature_sets = powerset(all_features)
 elif individual_features:
@@ -136,6 +167,7 @@ for sub_features in feature_sets:
     if len(sub_features)>1 and 'ranking' in method_name:
         continue
     std_cols = [i for i, col in enumerate(sub_features) if col in std_feature_columns]
+    std_cols_names = [col for _, col in enumerate(sub_features) if col in std_feature_columns]
     sub_features = flatten(sub_features)
     print(f"{method_name}, {sub_features}, std cols: {std_cols}")
     #pdb.set_trace()
@@ -147,46 +179,60 @@ for sub_features in feature_sets:
     """
     feature_df = data_df[sub_features] 
     labels_df = data_df[LABEL_COL]
-
+    if gnn:
+        gnn_feature_df = feature_df.copy()
+        if len(std_cols_names) > 0:
+            gnn_feature_df[std_cols_names] = StandardScaler().fit_transform(gnn_feature_df[std_cols_names])
+        data = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[sub_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df.to_numpy()))
+        # Standardize features
+        if not directed:
+            data.edge_index = to_undirected(data.edge_index)
+        idxes = np.arange(data.x.shape[0])
     train_test_random_state = np.random.RandomState(train_test_seed)
-    perturb_random_state = np.random.RandomState(perturb_seed)
-    """
-    Split the data into train and test. Data is balanced -- the same proportion of anomalies
-    is in the train and test sets
-    """
-    X_train, X_test, y_train, y_test = train_test_split(feature_df, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
-    unique_values, counts = np.unique(y_train, return_counts=True)
-    total_length = len(y_train)
-    counts_dict = dict(zip(unique_values, counts))
+    for train_test_iteration in range(num_train_test_iterations):
+        perturb_random_state = np.random.RandomState(perturb_seed)
+        """
+        Split the data into train and test. Data is balanced -- the same proportion of anomalies
+        is in the train and test sets
+        """
+        if gnn:
+            X_train, X_test, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+        else:
+            X_train, X_test, y_train, y_test = train_test_split(feature_df, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+        for i in range(num_perturb_iterations):
+            ## Perturb
+            perturbed_y_train = dumb_perturb_flip(y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
+            if gnn:
+                detector = method(gpu=0, verbose=0)
+                detector.fit(data)
+                pred, score, prob = detector.predict(
+                        data,
+                        return_pred=True,
+                        return_prob=True,
+                        return_score=True)
 
-    print("Distribution of anomalies:")
-    print(f"Non-anomaly (0): {counts_dict.get(0, 0):,d} ({counts_dict.get(0, 0)/total_length:.3%})")
-    print(f"Anomaly (1):     {counts_dict.get(1, 0):,d} ({counts_dict.get(1, 0)/total_length:.3%})")
-    """
-    Put one of the functions defined abover here 
-    This function must take the train and test data and return a score for each vertex in the 
-    test set in [0,1]. The higher the score of a node the more likely it is to be an anomaly
-    """
-    for i in range(num_iterations):
-        ## Perturb
-        perturbed_X_train, perturbed_y_train = dumb_perturb_flip(X_train=X_train, y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
-        y_prob, y_pred = method(perturbed_X_train, X_test, perturbed_y_train, y_test, std_cols)
-        """
-        Evaluation: this function will determine how close anomalies are to the top of the ranking.
-        A score of 1 means your model puts all the anomalies at the top.
-        """
-        stats.append(evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob))
-    stats_summary = {
-        key: {
-            'mean': float(np.mean([d[key] for d in stats])),
-            'std': float(np.std([d[key] for d in stats])),
-            'values': [float(d[key]) for d in stats]
+                y_true = y_test
+                y_score = score[X_test]
+                y_pred = pred[X_test]
+                y_prob = prob[X_test]
+            else:
+                y_prob, y_pred = method(X_train, X_test, perturbed_y_train, y_test, std_cols)
+            """
+            Evaluation: this function will determine how close anomalies are to the top of the ranking.
+            A score of 1 means your model puts all the anomalies at the top.
+            """
+            stats.append(evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob))
+        stats_summary = {
+            key: {
+                'mean': float(np.mean([d[key] for d in stats])),
+                'std': float(np.std([d[key] for d in stats])),
+                'values': [float(d[key]) for d in stats]
+            }
+            for key in stats[0].keys()
         }
-        for key in stats[0].keys()
-    }
-    print(f"{method_name}: AUCROC={stats_summary['aucroc']['mean']:.4f} Precision={stats_summary['anom_precision']['mean']:.4f} Recall={stats_summary['anom_recall']['mean']:.4f}")
-    with open(output, 'a') as fout:
-        fout.write(json.dumps({
-            'stats':stats_summary 
-        } | vars(args)) + '\n')
+        print(f"{method_name}: AUCROC={stats_summary['aucroc']['mean']:.4f} Precision={stats_summary['anom_precision']['mean']:.4f} Recall={stats_summary['anom_recall']['mean']:.4f}")
+        with open(output, 'a') as fout:
+            fout.write(json.dumps({
+                'stats':stats_summary 
+            } | vars(args)) + '\n')
 
