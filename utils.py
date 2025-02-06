@@ -175,7 +175,23 @@ def change_to_ohe(df, col):
     return df.join(pd.get_dummies(df['node_type']).astype(int)).drop(labels=[col], axis=1), vals
 
 
-def dumb_perturb_flip(y_train, perturb_count, random_state):
+def dumb_perturb_flip_0_to_1(y_train, perturb_count, random_state):
+    # Randomly flips 'k' 1s in the y_train array to 0
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    zeros = np.where(y_train == 0)[0]
+    print(f"Number of 0's: {zeros.shape}. Perturb_count: {perturb_count}")
+    if perturb_count > zeros.shape[0]:
+        print("Setting all zeros to 1")
+        y_train[zeros] = 1
+    elif perturb_count > 0:
+        perturbed_idx = random_state.choice(zeros, size=perturb_count, replace=False)
+        y_train[perturbed_idx] = 1
+    else:
+        print("Not perturbing")
+    return y_train
+def dumb_perturb_flip_1_to_0(y_train, perturb_count, random_state):
     # Randomly flips 'k' 1s in the y_train array to 0
     if perturb_count <0:
         raise ValueError("Can't perturb 0 values")

@@ -12,9 +12,15 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip 
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0 
 
 import argparse
+
+perturb_strategies = {
+        'dumb_1_to_0': dumb_perturb_flip_1_to_0,
+        'dumb_0_to_1': dumb_perturb_flip_0_to_1,
+        }
+
 
 methods = {
         'LR': LR,
@@ -60,6 +66,7 @@ parser.add_argument('--perturb_seed', required=False, default=47, type=int)
 parser.add_argument('--num_perturb_iterations', required=False, default=5, type=int)
 parser.add_argument('--num_train_test_iterations', required=False, default=1, type=int)
 parser.add_argument('--perturb_count', required=True, type=int)
+parser.add_argument('--perturb_strategy_name', required=False, choices=perturb_strategies.keys())
 
 args = parser.parse_args()
 args.categorical_feature_columns = flatten(args.categorical_feature_columns)
@@ -92,6 +99,8 @@ perturb_seed = args.perturb_seed
 num_perturb_iterations = args.num_perturb_iterations
 num_train_test_iterations = args.num_train_test_iterations
 perturb_count=args.perturb_count
+perturb_strategy_name = args.perturb_strategy_name
+perturb_strategy = perturb_strategies[perturb_strategy_name] if perturb_strategy_name is not None else None
 
 if method_name in gnn_methods:
     gnn=True
@@ -201,7 +210,10 @@ for sub_features in feature_sets:
             X_train, X_test, y_train, y_test = train_test_split(feature_df, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
         for i in range(num_perturb_iterations):
             ## Perturb
-            perturbed_y_train = dumb_perturb_flip(y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
+            if perturb_strategy is not None:
+                perturbed_y_train = perturb_strategy(y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
+            else:
+                perturbed_y_train = y_train.copy()
             if gnn:
                 detector = method(gpu=0, verbose=0)
                 detector.fit(data)
