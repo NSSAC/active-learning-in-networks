@@ -174,8 +174,34 @@ def change_to_ohe(df, col):
         raise ValueError("A value in the categorical column already exists as a column in the df")
     return df.join(pd.get_dummies(df['node_type']).astype(int)).drop(labels=[col], axis=1), vals
 
+def feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+    # Randomly flips 'k' 1s in the y_train array to 0
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    orig = 1 if pos_to_neg else 0
+    dest = 0 if pos_to_neg else 1
+    selected = np.where(y_train == orig)[0]
+    print(f"Number of {orig}s: {selected.shape}. Perturb_count: {perturb_count}")
+    if perturb_count > selected.shape[0]:
+        print(f"Setting all {orig} to {dest}")
+        y_train[selected] = dest
+    elif perturb_count == 0:
+        print("Not perturbing")
+    elif perturb_count > 0:
+        if isinstance(X_train, np.ndarray):
+            feature_col = X_train[:,feature]
+        elif isinstance(X_train, pd.DataFrame):
+            feature_col = turn_to_ndarray(X_train[feature])
+        selected_set = set(selected)
+        sorted_indices = np.argsort(feature_col)
+        if not ascending:
+            sorted_indices = np.flip(sorted_indices)
+        perturbed_idx = np.array([idx for idx in sorted_indices if idx in selected_set])[:perturb_count]
+        y_train[perturbed_idx] = dest
+    return y_train
 
-def dumb_perturb_flip_0_to_1(y_train, perturb_count, random_state):
+def dumb_perturb_flip_0_to_1(X_train, y_train, perturb_count, random_state):
     # Randomly flips 'k' 1s in the y_train array to 0
     if perturb_count <0:
         raise ValueError("Can't perturb 0 values")
@@ -191,7 +217,7 @@ def dumb_perturb_flip_0_to_1(y_train, perturb_count, random_state):
     else:
         print("Not perturbing")
     return y_train
-def dumb_perturb_flip_1_to_0(y_train, perturb_count, random_state):
+def dumb_perturb_flip_1_to_0(X_train, y_train, perturb_count, random_state):
     # Randomly flips 'k' 1s in the y_train array to 0
     if perturb_count <0:
         raise ValueError("Can't perturb 0 values")
@@ -210,14 +236,18 @@ def dumb_perturb_flip_1_to_0(y_train, perturb_count, random_state):
 if __name__ == '__main__':
     print("sss")
     rows  = 100
-    x = np.ndarray((rows, 20))
-    y = np.random.randint(0, 2, size=(rows, 1))
-    total_ones = np.sum(y)
+    X_train = np.ndarray((rows, 3))
+    X_train = pd.DataFrame(X_train, columns=['one', 'two', 'three'])
+    y_train = np.random.randint(0, 2, size=(rows, 1))
+    perturb_count=10
+    feature='two'
     random_state = np.random.RandomState(10)
-    for i in list(np.random.randint(low=5, high=70 + 1, size=10))+[0]:
-        new_x, new_y = dumb_perturb_flip(x, y, i, random_state)
-        unuequal = np.where(y != new_y)[0]
-        assert(unuequal.shape[0] == min(i, total_ones))
-        assert(all([new_y[j] ==0 for j in unuequal]))
+    feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    #total_ones = np.sum(y)
+    #for i in list(np.random.randint(low=5, high=70 + 1, size=10))+[0]:
+    #    new_x, new_y = dumb_perturb_flip(x, y, i, random_state)
+    #    unuequal = np.where(y != new_y)[0]
+    #    assert(unuequal.shape[0] == min(i, total_ones))
+    #    assert(all([new_y[j] ==0 for j in unuequal]))
         
 

@@ -12,13 +12,14 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0 
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip
 
 import argparse
 
 perturb_strategies = {
         'dumb_1_to_0': dumb_perturb_flip_1_to_0,
         'dumb_0_to_1': dumb_perturb_flip_0_to_1,
+        'feature': feature_perturb_flip
         }
 
 
@@ -67,6 +68,9 @@ parser.add_argument('--num_perturb_iterations', required=False, default=5, type=
 parser.add_argument('--num_train_test_iterations', required=False, default=1, type=int)
 parser.add_argument('--perturb_count', required=True, type=int)
 parser.add_argument('--perturb_strategy_name', required=False, choices=perturb_strategies.keys())
+parser.add_argument('--perturb_feature', required=False)
+parser.add_argument('--perturb_ascending', type=int, required=False, choices=[0,1])
+parser.add_argument('--perturb_p2n', type=int, required=False, choices=[0,1])
 
 args = parser.parse_args()
 args.categorical_feature_columns = flatten(args.categorical_feature_columns)
@@ -100,7 +104,18 @@ num_perturb_iterations = args.num_perturb_iterations
 num_train_test_iterations = args.num_train_test_iterations
 perturb_count=args.perturb_count
 perturb_strategy_name = args.perturb_strategy_name
-perturb_strategy = perturb_strategies[perturb_strategy_name] if perturb_strategy_name is not None else None
+args.perturb_feature
+args.perturb_p2n
+if perturb_strategy_name == 'feature' and (args.perturb_feature is None or args.perturb_p2n is None or args.perturb_ascending is None):
+    raise ValueError("Please pass a feature to sort by for perturbation, ascending/descending, and pos_to_nega")
+elif perturb_strategy_name == 'feature':
+    perturb_feature = args.perturb_feature
+    perturb_ascending = args.perturb_ascending
+    perturb_pos_to_neg = args.perturb_p2n
+    perturb_strategy = partial(perturb_strategies[perturb_strategy_name], feature=perturb_feature, ascending=bool(perturb_ascending), pos_to_neg=bool(perturb_pos_to_neg))
+else:
+    perturb_strategy = perturb_strategies[perturb_strategy_name] if perturb_strategy_name is not None else None
+    
 
 if method_name in gnn_methods:
     gnn=True
@@ -211,7 +226,7 @@ for sub_features in feature_sets:
         for i in range(num_perturb_iterations):
             ## Perturb
             if perturb_strategy is not None:
-                perturbed_y_train = perturb_strategy(y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
+                perturbed_y_train = perturb_strategy(X_train=X_train, y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
             else:
                 perturbed_y_train = y_train.copy()
             if gnn:
