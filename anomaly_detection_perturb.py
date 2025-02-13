@@ -12,15 +12,18 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set
 
 import argparse
 
 perturb_strategies = {
         'dumb_1_to_0': dumb_perturb_flip_1_to_0,
         'dumb_0_to_1': dumb_perturb_flip_0_to_1,
-        'feature': feature_perturb_flip
+        'feature': feature_perturb_flip,
+        'feature_set': feature_perturb_set,
+        'random_set': random_perturb_set,
         }
+feature_perturb_strategies = [        'feature',        'feature_set',         'random_set']
 
 
 methods = {
@@ -66,11 +69,12 @@ parser.add_argument('--train_test_seed', required=False, default=47, type=int)
 parser.add_argument('--perturb_seed', required=False, default=47, type=int)
 parser.add_argument('--num_perturb_iterations', required=False, default=5, type=int)
 parser.add_argument('--num_train_test_iterations', required=False, default=1, type=int)
-parser.add_argument('--perturb_count', required=True, type=int)
+parser.add_argument('--perturb_count', required=False, type=int)
 parser.add_argument('--perturb_strategy_name', required=False, choices=perturb_strategies.keys())
 parser.add_argument('--perturb_feature', required=False)
 parser.add_argument('--perturb_ascending', type=int, required=False, choices=[0,1])
 parser.add_argument('--perturb_p2n', type=int, required=False, choices=[0,1])
+parser.add_argument('--save_anomaly_scores', type=str, required=False, help='Saves the anomaly scores from the first iteration')
 
 args = parser.parse_args()
 args.categorical_feature_columns = flatten(args.categorical_feature_columns)
@@ -99,6 +103,7 @@ method_name = args.method_name
 method = methods[method_name] 
 test_size = args.test_size
 train_test_seed = args.train_test_seed
+save_anomaly_scores = args.save_anomaly_scores 
 perturb_seed = args.perturb_seed
 num_perturb_iterations = args.num_perturb_iterations
 num_train_test_iterations = args.num_train_test_iterations
@@ -106,9 +111,9 @@ perturb_count=args.perturb_count
 perturb_strategy_name = args.perturb_strategy_name
 args.perturb_feature
 args.perturb_p2n
-if perturb_strategy_name == 'feature' and (args.perturb_feature is None or args.perturb_p2n is None or args.perturb_ascending is None):
+if perturb_strategy_name in feature_perturb_strategies  and (args.perturb_feature is None or args.perturb_p2n is None or args.perturb_ascending is None):
     raise ValueError("Please pass a feature to sort by for perturbation, ascending/descending, and pos_to_nega")
-elif perturb_strategy_name == 'feature':
+elif perturb_strategy_name in feature_perturb_strategies  :
     perturb_feature = args.perturb_feature
     perturb_ascending = args.perturb_ascending
     perturb_pos_to_neg = args.perturb_p2n
@@ -177,7 +182,7 @@ vertex_to_id_map = data_df[node_id_col_label].reset_index().set_index(node_id_co
 relationships[source_col_label] = relationships[source_col_label].map(vertex_to_id_map)
 relationships[target_col_label] = relationships[target_col_label].map(vertex_to_id_map)
 
-
+first_iteration = True
 all_features = numeric_feature_columns+std_feature_columns+[cols for _, cols in  ohe_feature_columns]
 if powerset_features:
     feature_sets = powerset(all_features)
@@ -201,10 +206,10 @@ for sub_features in feature_sets:
     We slice the data table into a table containing the features of nodes, 
     and one containing the label of each node
     """
-    feature_df = data_df[sub_features] 
+    #feature_df = data_df[sub_features] 
     labels_df = data_df[LABEL_COL]
     if gnn:
-        gnn_feature_df = feature_df.copy()
+        gnn_feature_df = data_df[sub_features].copy()
         if len(std_cols_names) > 0:
             gnn_feature_df[std_cols_names] = StandardScaler().fit_transform(gnn_feature_df[std_cols_names])
         data = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[sub_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df.to_numpy()))
@@ -220,13 +225,13 @@ for sub_features in feature_sets:
         is in the train and test sets
         """
         if gnn:
-            X_train, X_test, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+            X_train_full, X_test_full, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
         else:
-            X_train, X_test, y_train, y_test = train_test_split(feature_df, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+            X_train_full, X_test_full, y_train, y_test = train_test_split(data_df, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
         for i in range(num_perturb_iterations):
             ## Perturb
             if perturb_strategy is not None:
-                perturbed_y_train = perturb_strategy(X_train=X_train, y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
+                perturbed_y_train = perturb_strategy(X_train=X_train_full, y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
             else:
                 perturbed_y_train = y_train.copy()
             if gnn:
@@ -239,11 +244,18 @@ for sub_features in feature_sets:
                         return_score=True)
 
                 y_true = y_test
-                y_score = score[X_test]
-                y_pred = pred[X_test]
-                y_prob = prob[X_test]
+                y_score = score[X_test_full]
+                y_pred = pred[X_test_full]
+                y_prob = prob[X_test_full]
+                if first_iteration:
+                    first_iteration = False
+                    if save_anomaly_scores is not None:
+                        id_to_vertex_map = {v: k for k, v in vertex_to_id_map.items()}
+                        anomaly_score_df = pd.DataFrame([(id_to_vertex_map[i], a_score.item()) for i, a_score in enumerate(score)], columns=[node_id_col_label, 'anomaly_scores'])
+                        anomaly_score_df.to_csv(save_anomaly_scores, index=False)
+                        
             else:
-                y_prob, y_pred = method(X_train, X_test, perturbed_y_train, y_test, std_cols)
+                y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols)
             """
             Evaluation: this function will determine how close anomalies are to the top of the ranking.
             A score of 1 means your model puts all the anomalies at the top.

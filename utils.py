@@ -173,9 +173,56 @@ def change_to_ohe(df, col):
     if set(vals).intersection(set(df.columns.tolist())):
         raise ValueError("A value in the categorical column already exists as a column in the df")
     return df.join(pd.get_dummies(df['node_type']).astype(int)).drop(labels=[col], axis=1), vals
+def random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+    # sets 'k' 1s in the y_train array by sorting them rows based on feature
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    orig = 1 if pos_to_neg else 0
+    dest = 0 if pos_to_neg else 1
+    print(f"Perturb_count: {perturb_count}")
+    if perturb_count > y_train.shape[0]:
+        print(f"Setting all y_train to {dest}")
+        y_train[:] = dest
+    elif perturb_count == 0:
+        print("Not perturbing")
+    elif perturb_count > 0:
+        set_dest_idx = random_state.choice(np.arange(y_train.shape[0]), size=perturb_count, replace=False)
+        y_train[:] = orig
+        y_train[set_dest_idx] = dest
+    print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
+    return y_train
+def feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+    # sets 'k' 1s in the y_train array by sorting them rows based on feature
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    orig = 1 if pos_to_neg else 0
+    dest = 0 if pos_to_neg else 1
+    print(f"Perturb_count: {perturb_count}")
+    if perturb_count > y_train.shape[0]:
+        print(f"Setting all y_train to {dest}")
+        y_train[:] = dest
+    elif perturb_count == 0:
+        print("Not perturbing")
+    elif perturb_count > 0:
+        if isinstance(X_train, np.ndarray):
+            feature_col = X_train[:,feature]
+        elif isinstance(X_train, pd.DataFrame):
+            feature_col = turn_to_ndarray(X_train[feature])
+        sorted_indices = np.argsort(feature_col)
+        if not ascending:
+            sorted_indices = np.flip(sorted_indices)
+        set_dest = sorted_indices[:min(perturb_count, sorted_indices.shape[0])]
+        set_orig = sorted_indices[min(perturb_count, sorted_indices.shape[0]):]
+        y_train[set_dest] = dest
+        y_train[set_orig] = orig
+        print(f"y_train={dest} sample {feature_col[set_dest][:3]}, y_train={orig} sample  {feature_col[set_orig][:3]}")
+    print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
+    return y_train
 
 def feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
-    # Randomly flips 'k' 1s in the y_train array to 0
+    # flips 'k' 1s in the y_train array by sorting them rows based on feature
     if perturb_count <0:
         raise ValueError("Can't perturb 0 values")
     y_train = turn_to_ndarray(y_train).copy()
@@ -242,7 +289,9 @@ if __name__ == '__main__':
     perturb_count=10
     feature='two'
     random_state = np.random.RandomState(10)
-    feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    #feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    #random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #total_ones = np.sum(y)
     #for i in list(np.random.randint(low=5, high=70 + 1, size=10))+[0]:
     #    new_x, new_y = dumb_perturb_flip(x, y, i, random_state)
