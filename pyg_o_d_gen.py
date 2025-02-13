@@ -128,10 +128,6 @@ relationships[target_col_label] = relationships[target_col_label].map(vertex_to_
 
 
 """
-Add node features
-"""
-scores = []
-"""
 Number of times we will execute the pipeline
 """
 all_features = numeric_feature_columns+std_feature_columns+[cols for _, cols in  ohe_feature_columns]
@@ -147,18 +143,6 @@ for sub_features in feature_sets:
     print(f"{method_name}, {sub_features}")
     sub_features = flatten(sub_features)
     data = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(data_df[sub_features].to_numpy(), dtype=torch.float), y=torch.tensor(data_df['label'].to_numpy()))
-    #for i in range(data_df_copy.shape[0]):
-    #    row = data_df_copy.iloc[i]
-    #    vertex_id = row['vertex']
-    #    feats = row[features].tolist()
-    #    label = row['label']
-    #    id = vertex_to_id_map[vertex_id]
-    #    assert(data.y[id]==label)
-    #    assert(torch.equal(data.x[id,:],torch.tensor(feats, dtype=torch.float)))
-    #for u, v in source_relationships[[source_col_label,target_col_label]]:
-    #    vid = vertex_to_id_map[v]
-    #    uid = vertex_to_id_map[u]
-    #
     if not directed:
         data.edge_index = to_undirected(data.edge_index)
     random_state = np.random.RandomState(seed)
