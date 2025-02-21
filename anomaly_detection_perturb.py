@@ -95,6 +95,8 @@ parser.add_argument('--active_learning_batch_size', type=int, required=False, he
 parser.add_argument('--active_learning_repeat_samples', action='store_true', required=False, help='Relabeling samples possible?')
 parser.add_argument('--active_learning_threshold', type=int, required=False, help='Threshold to label accordingly')
 parser.add_argument('--active_learning_ulscores_location', type=str, required=False)
+parser.add_argument('--active_learning_partial_fit', action='store_true', required=False)
+parser.add_argument('--active_learning_fit_us', action='store_true', required=False)
 
 args = parser.parse_args()
 args.categorical_feature_columns = flatten(args.categorical_feature_columns)
@@ -152,6 +154,8 @@ if active_learning:
     active_learning_threshold = args.active_learning_threshold
     active_learning_repeat_samples = args.active_learning_repeat_samples
     active_learning_ulscores_location = args.active_learning_ulscores_location 
+    active_learning_partial_fit = args.active_learning_partial_fit
+    active_learning_fit_us = args.active_learning_fit_us
 
 if method_name in gnn_methods:
     gnn=True
@@ -256,7 +260,7 @@ for sub_features in feature_sets:
                     data_df[active_learning_score_feature] = ulscores.sort_values('temporary_column_for_this_purpose_only')[active_learning_score_feature]
                 y = active_learning_initial_label_strategy(labels_df, data_df=data_df, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
                 # sampling strategy
-                qs = UncertaintySampling(method='entropy', random_state=42)
+                qs = UncertaintySampling(method='entropy', random_state=train_test_random_state)
                 # training 
                 clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
                 X = data_df[sub_features]
@@ -264,11 +268,14 @@ for sub_features in feature_sets:
                 candidates = set(list(range(y.shape[0])))
                 for t in range(active_learning_cycles):
                     cand_list = list(candidates)
-                    query_idx = qs.query(X=X, y=y, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list)
+                    query_idx = qs.query(X=X, y=y, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us)
                     y[query_idx] = labels_df[query_idx]
                     if not active_learning_repeat_samples:
                         candidates -= set(query_idx)
-                    clf.fit(X, y)
+                    if active_learning_partial_fit :
+                        clf.partial_fit(X, y)
+                    else:
+                        clf.fit(X, y)
                     # log
                     if log is not None:
                         y_prob = y_score = clf.predict_proba(X_test)[:, 1]
