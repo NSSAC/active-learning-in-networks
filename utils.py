@@ -192,6 +192,37 @@ def random_perturb_set(X_train, y_train, perturb_count, random_state, feature, p
         y_train[set_dest_idx] = dest
     print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
     return y_train
+def feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+    # sets all the 1s in the first 'k' samples as sorted by 'feature' to be 1
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    orig = 1 if pos_to_neg else 0
+    dest = 0 if pos_to_neg else 1
+    print(f"Perturb_count: {perturb_count}")
+    if perturb_count > y_train.shape[0]:
+        print(f"All the labels stay correct {dest}")
+    elif perturb_count == 0:
+        print("Not perturbing")
+    elif perturb_count > 0:
+        if isinstance(X_train, np.ndarray):
+            feature_col = X_train[:,feature]
+        elif isinstance(X_train, pd.DataFrame):
+            feature_col = turn_to_ndarray(X_train[feature])
+        sorted_indices = np.argsort(feature_col)
+        if not ascending:
+            sorted_indices = np.flip(sorted_indices)
+        # the indices that the oracle will iterate through
+        oracle_target = sorted_indices[:min(perturb_count, sorted_indices.shape[0])]
+        # The true positives
+        correct_dest = np.where(y_train == dest)[0]
+        y_train[:] = orig
+        # The indices of the true positives that the oracle will iterate through
+        top_k_illicit = np.array(list(set(oracle_target).intersection(set(correct_dest))))
+        y_train[top_k_illicit] = dest
+        #print(f"y_train={dest} sample {feature_col[set_dest][:3]}, y_train={orig} sample  {feature_col[set_orig][:3]}")
+    print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
+    return y_train
 def feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
     # sets 'k' 1s in the y_train array by sorting them rows based on feature
     if perturb_count <0:
@@ -290,7 +321,8 @@ if __name__ == '__main__':
     feature='two'
     random_state = np.random.RandomState(10)
     #feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
-    feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    #feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #total_ones = np.sum(y)
     #for i in list(np.random.randint(low=5, high=70 + 1, size=10))+[0]:
@@ -299,4 +331,34 @@ if __name__ == '__main__':
     #    assert(unuequal.shape[0] == min(i, total_ones))
     #    assert(all([new_y[j] ==0 for j in unuequal]))
         
-
+from skactiveml.utils import MISSING_LABEL
+def active_learning_threshold_labeling(y_true, **kwargs):
+    data_df = kwargs['data_df']
+    feature = kwargs['score_feature']
+    threshold = kwargs['active_learning_threshold']
+    scores = turn_to_ndarray(data_df[feature])
+    sorted_idx  = np.flip(np.argsort(scores))
+    y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)
+    y[sorted_idx[:threshold]]=1
+    return y
+def active_learning_full_labeling(y_true, **kwargs):
+    data_df = kwargs['data_df']
+    feature = kwargs['score_feature']
+    scores = data_df[feature]
+    # MinMax normalize the anomaly scores
+    def minmax_normalize(array):
+        min_val = np.min(array)
+        max_val = np.max(array)
+        normalized = (array - min_val) / (max_val - min_val)
+        return normalized
+    S = minmax_normalize(scores)
+    # Label according to the scores
+    def create_uniform_array(array, low=0.0, high=1.0):
+        return np.random.uniform(low=low, high=high, size=array.shape)
+    samples = create_uniform_array(S)
+    sample_from_P_0 = (samples< S ).astype(int)
+    return sample_from_P_0
+def active_learning_full_missing_value(y_true, **kwargs):
+    # MinMax normalize the anomaly scores
+    y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)
+    return y

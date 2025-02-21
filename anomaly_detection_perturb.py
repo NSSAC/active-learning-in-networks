@@ -1,5 +1,9 @@
+from sklearn.ensemble import RandomForestClassifier
+from skactiveml.classifier import SklearnClassifier
+from skactiveml.pool import UncertaintySampling
 from torch_geometric.utils import to_undirected
 from torch_geometric.data import Data
+import os
 import torch
 import numpy as np
 import pandas as pd
@@ -12,9 +16,15 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling
 
 import argparse
+
+active_learning_initial_labeling_strategies = {
+        'active_learning_full_labeling': active_learning_full_labeling,
+        'active_learning_threshold_labeling': active_learning_threshold_labeling,
+        'active_learning_full_missing_value': active_learning_full_missing_value
+        }
 
 perturb_strategies = {
         'dumb_1_to_0': dumb_perturb_flip_1_to_0,
@@ -22,8 +32,9 @@ perturb_strategies = {
         'feature': feature_perturb_flip,
         'feature_set': feature_perturb_set,
         'random_set': random_perturb_set,
+        'feature_set_correct':feature_perturb_set_correctly,
         }
-feature_perturb_strategies = [        'feature',        'feature_set',         'random_set']
+feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct']
 
 
 methods = {
@@ -63,6 +74,7 @@ parser.add_argument('--ignore_missing_features', action='store_true')
 parser.add_argument('--undirected', action='store_false', dest='directed',
                    help='If specified, treat the graph as undirected (default: directed)')
 parser.add_argument('--output', help='results output json', required=True)
+parser.add_argument('--log', help='file to write the logs from the experiment', required=False)
 parser.add_argument('--method_name', help='The method used for anomaly detection', choices=methods.keys())
 parser.add_argument('--test_size', required=False, default=0.1, type=float)
 parser.add_argument('--train_test_seed', required=False, default=47, type=int)
@@ -75,6 +87,14 @@ parser.add_argument('--perturb_feature', required=False)
 parser.add_argument('--perturb_ascending', type=int, required=False, choices=[0,1])
 parser.add_argument('--perturb_p2n', type=int, required=False, choices=[0,1])
 parser.add_argument('--save_anomaly_scores', type=str, required=False, help='Saves the anomaly scores from the first iteration')
+parser.add_argument('--active_learning', action='store_true', required=False, help='Uses active learning')
+parser.add_argument('--active_learning_initial_label_name', type=str, required=False, help='Strategy to initially label samples', choices=active_learning_initial_labeling_strategies.keys())
+parser.add_argument('--active_learning_score_feature', type=str, required=False, help='Strategy to initially label samples')
+parser.add_argument('--active_learning_cycles', type=int, required=False, help='Number of cycles of active learning', default=20)
+parser.add_argument('--active_learning_batch_size', type=int, required=False, help='Number of samples to ask the oracle for', default=20)
+parser.add_argument('--active_learning_repeat_samples', action='store_true', required=False, help='Relabeling samples possible?')
+parser.add_argument('--active_learning_threshold', type=int, required=False, help='Threshold to label accordingly')
+parser.add_argument('--active_learning_ulscores_location', type=str, required=False)
 
 args = parser.parse_args()
 args.categorical_feature_columns = flatten(args.categorical_feature_columns)
@@ -92,6 +112,7 @@ node_id_col_label = args.node_id_col_label
 features_files = args.features_files
 blacklist_file = args.blacklist_file
 output = args.output
+log = args.log
 categorical_feature_columns = args.categorical_feature_columns
 numeric_feature_columns = args.numeric_feature_columns
 std_feature_columns = args.std_feature_columns
@@ -112,7 +133,7 @@ perturb_strategy_name = args.perturb_strategy_name
 args.perturb_feature
 args.perturb_p2n
 if perturb_strategy_name in feature_perturb_strategies  and (args.perturb_feature is None or args.perturb_p2n is None or args.perturb_ascending is None):
-    raise ValueError("Please pass a feature to sort by for perturbation, ascending/descending, and pos_to_nega")
+    raise ValueError("Please pass a feature to sort by for perturbation, ascending/descending, and pos_to_neg")
 elif perturb_strategy_name in feature_perturb_strategies  :
     perturb_feature = args.perturb_feature
     perturb_ascending = args.perturb_ascending
@@ -121,6 +142,16 @@ elif perturb_strategy_name in feature_perturb_strategies  :
 else:
     perturb_strategy = perturb_strategies[perturb_strategy_name] if perturb_strategy_name is not None else None
     
+active_learning = args.active_learning
+if active_learning:
+    active_learning_initial_label_name = args.active_learning_initial_label_name
+    active_learning_initial_label_strategy = active_learning_initial_labeling_strategies[active_learning_initial_label_name]
+    active_learning_score_feature = args.active_learning_score_feature
+    active_learning_cycles = args.active_learning_cycles
+    active_learning_batch_size = args.active_learning_batch_size
+    active_learning_threshold = args.active_learning_threshold
+    active_learning_repeat_samples = args.active_learning_repeat_samples
+    active_learning_ulscores_location = args.active_learning_ulscores_location 
 
 if method_name in gnn_methods:
     gnn=True
@@ -159,24 +190,16 @@ if categorical_feature_columns is not None:
     for cat_feat in categorical_feature_columns:
         data_df, ohe_columns = change_to_ohe(data_df, cat_feat)
         ohe_feature_columns.append((cat_feat, ohe_columns))
-"""
-## Read the blacklist table
-"""
+# Add anomaly labels
 blacklist_csv = pd.read_csv(blacklist_file)
 blacklist_nodes_set = set(blacklist_csv[node_id_col_label].to_numpy().tolist())
-"""
-Add a column to the data table that will contain, for each vertex
-whether its an anomaly (blacklisted) or not. 0=not anomaly, 1=anomaly
-"""
 data_df[LABEL_COL] = data_df[node_id_col_label].apply(lambda x: x in blacklist_nodes_set).astype(int)
 value_counts = data_df[LABEL_COL].value_counts()
 print("Distribution of anomalies:")
 print(f"Non-anomaly (0): {value_counts[0]:,d} ({value_counts[0]/len(data_df):.3%})")
 print(f"Anomaly (1):     {value_counts[1]:,d} ({value_counts[1]/len(data_df):.3%})")
-"""
-Rename the vertices according to their index in data_df
-"""
-#data_df_copy = data_df.copy()
+
+# Re-number nodes
 data_df = data_df.reset_index(drop=True)
 vertex_to_id_map = data_df[node_id_col_label].reset_index().set_index(node_id_col_label).to_dict()['index']
 relationships[source_col_label] = relationships[source_col_label].map(vertex_to_id_map)
@@ -199,20 +222,13 @@ for sub_features in feature_sets:
     std_cols_names = [col for _, col in enumerate(sub_features) if col in std_feature_columns]
     sub_features = flatten(sub_features)
     print(f"{method_name}, {sub_features}, std cols: {std_cols}")
-    #pdb.set_trace()
     stats = []
-    """
-    ## Data preperation
-    We slice the data table into a table containing the features of nodes, 
-    and one containing the label of each node
-    """
-    #feature_df = data_df[sub_features] 
-    labels_df = data_df[LABEL_COL]
+    labels_df = turn_to_ndarray(data_df[LABEL_COL])
     if gnn:
         gnn_feature_df = data_df[sub_features].copy()
         if len(std_cols_names) > 0:
             gnn_feature_df[std_cols_names] = StandardScaler().fit_transform(gnn_feature_df[std_cols_names])
-        data = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[sub_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df.to_numpy()))
+        data = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[sub_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df))
         # Standardize features
         if not directed:
             data.edge_index = to_undirected(data.edge_index)
@@ -220,10 +236,6 @@ for sub_features in feature_sets:
     train_test_random_state = np.random.RandomState(train_test_seed)
     for train_test_iteration in range(num_train_test_iterations):
         perturb_random_state = np.random.RandomState(perturb_seed)
-        """
-        Split the data into train and test. Data is balanced -- the same proportion of anomalies
-        is in the train and test sets
-        """
         if gnn:
             X_train_full, X_test_full, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
         else:
@@ -234,7 +246,45 @@ for sub_features in feature_sets:
                 perturbed_y_train = perturb_strategy(X_train=X_train_full, y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
             else:
                 perturbed_y_train = y_train.copy()
-            if gnn:
+            if active_learning:
+                # Initial data labeling
+                if active_learning_ulscores_location  is not None:            
+                    ulscores_files = os.listdir(active_learning_ulscores_location) 
+                    ulscores_file = np.random.choice(ulscores_files)
+                    ulscores = pd.read_csv(os.path.join(active_learning_ulscores_location, ulscores_file))
+                    ulscores['temporary_column_for_this_purpose_only']=ulscores[node_id_col_label].map(vertex_to_id_map)
+                    data_df[active_learning_score_feature] = ulscores.sort_values('temporary_column_for_this_purpose_only')[active_learning_score_feature]
+                y = active_learning_initial_label_strategy(labels_df, data_df=data_df, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
+                # sampling strategy
+                qs = UncertaintySampling(method='entropy', random_state=42)
+                # training 
+                clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
+                X = data_df[sub_features]
+                X_test= X_test_full[sub_features]
+                candidates = set(list(range(y.shape[0])))
+                for t in range(active_learning_cycles):
+                    cand_list = list(candidates)
+                    query_idx = qs.query(X=X, y=y, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list)
+                    y[query_idx] = labels_df[query_idx]
+                    if not active_learning_repeat_samples:
+                        candidates -= set(query_idx)
+                    clf.fit(X, y)
+                    # log
+                    if log is not None:
+                        y_prob = y_score = clf.predict_proba(X_test)[:, 1]
+                        y_pred = clf.predict(X_test)
+                        interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
+                        interm_stats = {key: float(val) for key, val in interm_stats.items()}
+                        log_output = interm_stats | vars(args)
+                        log_output['train_iter'] = train_test_iteration
+                        log_output['perturb_iter'] = i
+                        log_output['cycle'] = t
+                        with open(log, 'a') as fout:
+                            fout.write(json.dumps(log_output)+'\n')
+
+                y_prob = y_score = clf.predict_proba(X_test)[:, 1]
+                y_pred = clf.predict(X_test)
+            elif gnn:
                 detector = method(gpu=0, verbose=0)
                 detector.fit(data)
                 pred, score, prob = detector.predict(
@@ -269,9 +319,9 @@ for sub_features in feature_sets:
             }
             for key in stats[0].keys()
         }
-        print(f"{method_name}: AUCROC={stats_summary['aucroc']['mean']:.4f} Precision={stats_summary['anom_precision']['mean']:.4f} Recall={stats_summary['anom_recall']['mean']:.4f}")
-        with open(output, 'a') as fout:
-            fout.write(json.dumps({
-                'stats':stats_summary 
-            } | vars(args)) + '\n')
+    print(f"{method_name}: AUCROC={stats_summary['aucroc']['mean']:.4f} Precision={stats_summary['anom_precision']['mean']:.4f} Recall={stats_summary['anom_recall']['mean']:.4f}")
+    with open(output, 'a') as fout:
+        fout.write(json.dumps({
+            'stats':stats_summary 
+        } | vars(args)) + '\n')
 
