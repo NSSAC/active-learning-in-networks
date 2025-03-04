@@ -236,14 +236,19 @@ for sub_features in feature_sets:
         # Standardize features
         if not directed:
             data.edge_index = to_undirected(data.edge_index)
-        idxes = np.arange(data.x.shape[0])
     train_test_random_state = np.random.RandomState(train_test_seed)
+    idxes = np.arange(data_df.shape[0])
+    if active_learning and active_learning_ulscores_location  is not None:            
+        ulscores_files = os.listdir(active_learning_ulscores_location) 
+        ulscores_file = np.random.choice(ulscores_files)
+        ulscores = pd.read_csv(os.path.join(active_learning_ulscores_location, ulscores_file))
+        ulscores['temporary_column_for_this_purpose_only']=ulscores[node_id_col_label].map(vertex_to_id_map)
+        data_df[active_learning_score_feature] = ulscores.sort_values('temporary_column_for_this_purpose_only')[active_learning_score_feature]
     for train_test_iteration in range(num_train_test_iterations):
         perturb_random_state = np.random.RandomState(perturb_seed)
-        if gnn:
-            X_train_full, X_test_full, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
-        else:
-            X_train_full, X_test_full, y_train, y_test = train_test_split(data_df, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+        X_train_idxes, X_test_idxes, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+        if not gnn:
+            X_train_full, X_test_full, y_train, y_test = data_df.loc[X_train_idxes], data_df.loc[X_test_idxes], labels_df[X_train_idxes], labels_df[X_test_idxes]
         for i in range(num_perturb_iterations):
             ## Perturb
             if perturb_strategy is not None:
@@ -252,30 +257,24 @@ for sub_features in feature_sets:
                 perturbed_y_train = y_train.copy()
             if active_learning:
                 # Initial data labeling
-                if active_learning_ulscores_location  is not None:            
-                    ulscores_files = os.listdir(active_learning_ulscores_location) 
-                    ulscores_file = np.random.choice(ulscores_files)
-                    ulscores = pd.read_csv(os.path.join(active_learning_ulscores_location, ulscores_file))
-                    ulscores['temporary_column_for_this_purpose_only']=ulscores[node_id_col_label].map(vertex_to_id_map)
-                    data_df[active_learning_score_feature] = ulscores.sort_values('temporary_column_for_this_purpose_only')[active_learning_score_feature]
-                y = active_learning_initial_label_strategy(labels_df, data_df=data_df, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
+                y_revealed = active_learning_initial_label_strategy(y_train, data_df=X_train_full, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
                 # sampling strategy
                 qs = UncertaintySampling(method='entropy', random_state=train_test_random_state)
                 # training 
                 clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
-                X = data_df[sub_features]
-                X_test= X_test_full[sub_features]
-                candidates = set(list(range(y.shape[0])))
+                X_train = turn_to_ndarray(X_train_full[sub_features])
+                X_test = turn_to_ndarray(X_test_full[sub_features])
+                candidates = set(list(range(y_revealed.shape[0])))
                 for t in range(active_learning_cycles):
                     cand_list = list(candidates)
-                    query_idx = qs.query(X=X, y=y, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us)
-                    y[query_idx] = labels_df[query_idx]
+                    query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us)
+                    y_revealed[query_idx] = y_train[query_idx]
                     if not active_learning_repeat_samples:
                         candidates -= set(query_idx)
                     if active_learning_partial_fit :
-                        clf.partial_fit(X, y)
+                        clf.partial_fit(X_train, y_revealed)
                     else:
-                        clf.fit(X, y)
+                        clf.fit(X_train, y_revealed)
                     # log
                     if log is not None:
                         y_prob = y_score = clf.predict_proba(X_test)[:, 1]
@@ -301,9 +300,9 @@ for sub_features in feature_sets:
                         return_score=True)
 
                 y_true = y_test
-                y_score = score[X_test_full]
-                y_pred = pred[X_test_full]
-                y_prob = prob[X_test_full]
+                y_score = score[X_test_idxes]
+                y_pred = pred[X_test_idxes]
+                y_prob = prob[X_test_idxes]
                 if first_iteration:
                     first_iteration = False
                     if save_anomaly_scores is not None:

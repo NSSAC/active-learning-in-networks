@@ -357,7 +357,7 @@ def active_learning_full_labeling(y_true, **kwargs):
         return np.random.uniform(low=low, high=high, size=array.shape)
     samples = create_uniform_array(S)
     sample_from_P_0 = (samples< S ).astype(int)
-    return sample_from_P_0
+    return sample_from_P_0.to_numpy()
 def active_learning_full_missing_value(y_true, **kwargs):
     # MinMax normalize the anomaly scores
     y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)
