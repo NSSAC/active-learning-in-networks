@@ -36,6 +36,11 @@ perturb_strategies = {
         }
 feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct']
 
+active_learning_cost_func_types = {
+        'nop': lambda x: 1,
+        'inv': lambda x: 1/x,
+        'entropy': lambda p_1: np.nan_to_num(-(np.log(p_1)*p_1 + (1-p_1)*np.log(1-p_1)))
+        }
 
 methods = {
         'LR': LR,
@@ -97,6 +102,8 @@ parser.add_argument('--active_learning_threshold', type=int, required=False, hel
 parser.add_argument('--active_learning_ulscores_location', type=str, required=False)
 parser.add_argument('--active_learning_partial_fit', action='store_true', required=False)
 parser.add_argument('--active_learning_fit_us', action='store_true', required=False)
+parser.add_argument('--active_learning_cost_feature', type=str, required=False)
+parser.add_argument('--active_learning_cost_func_type', type=str, choices=active_learning_cost_func_types, required=False, default='nop')
 
 args = parser.parse_args()
 args.categorical_feature_columns = flatten(args.categorical_feature_columns)
@@ -156,6 +163,9 @@ if active_learning:
     active_learning_ulscores_location = args.active_learning_ulscores_location 
     active_learning_partial_fit = args.active_learning_partial_fit
     active_learning_fit_us = args.active_learning_fit_us
+    active_learning_cost_feature = args.active_learning_cost_feature  
+    active_learning_cost_func_type = args.active_learning_cost_func_type
+    active_learning_cost_func = active_learning_cost_func_types[active_learning_cost_func_type]
 
 if method_name in gnn_methods:
     gnn=True
@@ -247,6 +257,7 @@ for sub_features in feature_sets:
     for train_test_iteration in range(num_train_test_iterations):
         perturb_random_state = np.random.RandomState(perturb_seed)
         X_train_idxes, X_test_idxes, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+        aggregated_labeling_cost = 0
         if not gnn:
             X_train_full, X_test_full, y_train, y_test = data_df.loc[X_train_idxes], data_df.loc[X_test_idxes], labels_df[X_train_idxes], labels_df[X_test_idxes]
         for i in range(num_perturb_iterations):
@@ -264,10 +275,23 @@ for sub_features in feature_sets:
                 clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
                 X_train = turn_to_ndarray(X_train_full[sub_features])
                 X_test = turn_to_ndarray(X_test_full[sub_features])
+                # candidates is node locations in the X_train_full array NOT their node_id or even their renamed node_id (i.e. index)
                 candidates = set(list(range(y_revealed.shape[0])))
                 for t in range(active_learning_cycles):
                     cand_list = list(candidates)
-                    query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us)
+                    if active_learning_cost_feature is not None:
+                        cost = X_train_full[active_learning_cost_feature]
+                        vec_func = np.vectorize(active_learning_cost_func)
+                        applied_cost = vec_func(cost)
+                    else:
+                        cost = None
+                        applied_cost = None
+                    query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us, utility_weight=applied_cost)
+                    if active_learning_cost_feature is not None:
+                        labeling_cost = X_train_full.iloc[query_idx][active_learning_cost_feature].sum()
+                        aggregated_labeling_cost += labeling_cost
+                    else:
+                        labeling_cost = None
                     y_revealed[query_idx] = y_train[query_idx]
                     if not active_learning_repeat_samples:
                         candidates -= set(query_idx)
@@ -285,6 +309,8 @@ for sub_features in feature_sets:
                         log_output['train_iter'] = train_test_iteration
                         log_output['perturb_iter'] = i
                         log_output['cycle'] = t
+                        log_output['labeling_cost'] = labeling_cost
+                        log_output['aggregated_labeling_cost'] = aggregated_labeling_cost 
                         with open(log, 'a') as fout:
                             fout.write(json.dumps(log_output)+'\n')
 
@@ -329,5 +355,5 @@ for sub_features in feature_sets:
     with open(output, 'a') as fout:
         fout.write(json.dumps({
             'stats':stats_summary 
-        } | vars(args)) + '\n')
+            } | vars(args) | {'aggregated_labeling_cost': aggregated_labeling_cost}) + '\n')
 
