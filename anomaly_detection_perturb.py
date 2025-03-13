@@ -34,6 +34,21 @@ perturb_strategies = {
         'random_set': random_perturb_set,
         'feature_set_correct':feature_perturb_set_correctly,
         }
+class RandomSampler:
+    def __init__(self, random_state):
+        self.random_state = random_state
+        if not isinstance(self.random_state, np.random.RandomState):
+            self.random_state = np.random.RandomState(self.random_state)
+
+    def query(self, X, y, batch_size, candidates, **kwargs):
+        query_idx = self.random_state.choice(candidates, size=batch_size, replace=False)
+        return query_idx 
+    
+active_learning_sampling_strategies = {
+        'uncertainty_sampling_entropy': partial(UncertaintySampling, method='entropy'),
+        'random_sampling': RandomSampler
+        }
+
 feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct']
 
 active_learning_cost_func_types = {
@@ -104,6 +119,7 @@ parser.add_argument('--active_learning_partial_fit', action='store_true', requir
 parser.add_argument('--active_learning_fit_us', action='store_true', required=False)
 parser.add_argument('--active_learning_cost_feature', type=str, required=False)
 parser.add_argument('--active_learning_cost_func_type', type=str, choices=active_learning_cost_func_types, required=False, default='nop')
+parser.add_argument('--active_learning_sampling_strategy', type=str, choices=active_learning_sampling_strategies.keys(), required=False, default='uncertainty_sampling_entropy')
 
 args = parser.parse_args()
 args.categorical_feature_columns = flatten(args.categorical_feature_columns)
@@ -166,6 +182,7 @@ if active_learning:
     active_learning_cost_feature = args.active_learning_cost_feature  
     active_learning_cost_func_type = args.active_learning_cost_func_type
     active_learning_cost_func = active_learning_cost_func_types[active_learning_cost_func_type]
+    active_learning_sampling_strategy = active_learning_sampling_strategies[args.active_learning_sampling_strategy]
 
 if method_name in gnn_methods:
     gnn=True
@@ -270,7 +287,9 @@ for sub_features in feature_sets:
                 # Initial data labeling
                 y_revealed = active_learning_initial_label_strategy(y_train, data_df=X_train_full, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
                 # sampling strategy
-                qs = UncertaintySampling(method='entropy', random_state=train_test_random_state)
+                qs_random_state = np.random.RandomState()
+                qs_random_state.set_state(train_test_random_state.get_state())
+                qs = active_learning_sampling_strategy(random_state=qs_random_state)
                 # training 
                 clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
                 X_train = turn_to_ndarray(X_train_full[sub_features])
