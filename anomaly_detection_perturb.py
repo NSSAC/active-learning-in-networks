@@ -1,3 +1,5 @@
+import pickle
+from time import time
 from sklearn.ensemble import RandomForestClassifier
 from skactiveml.classifier import SklearnClassifier
 from skactiveml.pool import UncertaintySampling
@@ -95,6 +97,7 @@ parser.add_argument('--undirected', action='store_false', dest='directed',
                    help='If specified, treat the graph as undirected (default: directed)')
 parser.add_argument('--output', help='results output json', required=True)
 parser.add_argument('--log', help='file to write the logs from the experiment', required=False)
+parser.add_argument('--log_freq', help='Cycle frequency to log', required=False, default=1, type=int)
 parser.add_argument('--method_name', help='The method used for anomaly detection', choices=methods.keys())
 parser.add_argument('--test_size', required=False, default=0.1, type=float)
 parser.add_argument('--train_test_seed', required=False, default=47, type=int)
@@ -120,6 +123,8 @@ parser.add_argument('--active_learning_fit_us', action='store_true', required=Fa
 parser.add_argument('--active_learning_cost_feature', type=str, required=False)
 parser.add_argument('--active_learning_cost_func_type', type=str, choices=active_learning_cost_func_types, required=False, default='nop')
 parser.add_argument('--active_learning_sampling_strategy', type=str, choices=active_learning_sampling_strategies.keys(), required=False, default='uncertainty_sampling_entropy')
+parser.add_argument('--path_to_save_model', required=False, type=str)
+parser.add_argument('--path_to_save_test_idx', required=False, type=str)
 
 args = parser.parse_args()
 args.categorical_feature_columns = flatten(args.categorical_feature_columns)
@@ -138,6 +143,7 @@ features_files = args.features_files
 blacklist_file = args.blacklist_file
 output = args.output
 log = args.log
+log_freq = args.log_freq
 categorical_feature_columns = args.categorical_feature_columns
 numeric_feature_columns = args.numeric_feature_columns
 std_feature_columns = args.std_feature_columns
@@ -150,6 +156,8 @@ method = methods[method_name]
 test_size = args.test_size
 train_test_seed = args.train_test_seed
 save_anomaly_scores = args.save_anomaly_scores 
+path_to_save_model = args.path_to_save_model
+path_to_save_test_idx = args.path_to_save_test_idx
 perturb_seed = args.perturb_seed
 num_perturb_iterations = args.num_perturb_iterations
 num_train_test_iterations = args.num_train_test_iterations
@@ -274,6 +282,8 @@ for sub_features in feature_sets:
     for train_test_iteration in range(num_train_test_iterations):
         perturb_random_state = np.random.RandomState(perturb_seed)
         X_train_idxes, X_test_idxes, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+        if path_to_save_test_idx is not None:
+            np.save(path_to_save_test_idx, X_test_idxes)
         aggregated_labeling_cost = 0
         if not gnn:
             X_train_full, X_test_full, y_train, y_test = data_df.loc[X_train_idxes], data_df.loc[X_test_idxes], labels_df[X_train_idxes], labels_df[X_test_idxes]
@@ -296,7 +306,17 @@ for sub_features in feature_sets:
                 X_test = turn_to_ndarray(X_test_full[sub_features])
                 # candidates is node locations in the X_train_full array NOT their node_id or even their renamed node_id (i.e. index)
                 candidates = set(list(range(y_revealed.shape[0])))
-                for t in range(active_learning_cycles):
+                def reached_total_cycles(t, candidates):
+                    return t >= active_learning_cycles
+                def candidates_is_empty(t, candidates):
+                    return len(candidates) == 0
+                if active_learning_cycles == -1:
+                    termination_condition=candidates_is_empty
+                else:
+                    termination_condition = reached_total_cycles
+                t = 0
+                while not termination_condition(t, candidates):
+                    s = time()
                     cand_list = list(candidates)
                     if active_learning_cost_feature is not None:
                         cost = X_train_full[active_learning_cost_feature]
@@ -319,22 +339,28 @@ for sub_features in feature_sets:
                     else:
                         clf.fit(X_train, y_revealed)
                     # log
-                    if log is not None:
+                    if log is not None and t%log_freq == 0:
                         y_prob = y_score = clf.predict_proba(X_test)[:, 1]
                         y_pred = clf.predict(X_test)
                         interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
                         interm_stats = {key: float(val) for key, val in interm_stats.items()}
+                        e = time()
                         log_output = interm_stats | vars(args)
                         log_output['train_iter'] = train_test_iteration
                         log_output['perturb_iter'] = i
                         log_output['cycle'] = t
                         log_output['labeling_cost'] = labeling_cost
                         log_output['aggregated_labeling_cost'] = aggregated_labeling_cost 
+                        log_output['time_per_cycle'] = e-s
                         with open(log, 'a') as fout:
                             fout.write(json.dumps(log_output)+'\n')
+                    t+=1
 
                 y_prob = y_score = clf.predict_proba(X_test)[:, 1]
                 y_pred = clf.predict(X_test)
+                if path_to_save_model is not None:
+                    with open(path_to_save_model, 'wb') as fout:
+                        pickle.dump(clf.estimator_, fout)
             elif gnn:
                 detector = method(gpu=0, verbose=0)
                 detector.fit(data)
