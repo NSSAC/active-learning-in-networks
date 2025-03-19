@@ -252,6 +252,78 @@ def feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, 
     print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
     return y_train
 
+def normalize_and_add_sum(feature_cols):
+    """
+    Min-max normalize each column of a NumPy array and add a new column 
+    that is the sum of the normalized columns.
+    
+    Parameters:
+    -----------
+    feature_cols : numpy.ndarray
+        Input array of shape (n, m) where n is the number of samples and 
+        m is the number of features
+        
+    Returns:
+    --------
+    numpy.ndarray
+        Array of shape (n, m+1) where the first m columns are the normalized
+        features and the last column is the sum of the normalized features
+    """
+    # Get the shape of the input array
+    n, m = feature_cols.shape
+    
+    # Create a new array to store the normalized features and the sum
+    normalized_with_sum = np.zeros((n, m + 1))
+    
+    # Min-max normalize each column
+    for i in range(m):
+        col = feature_cols[:, i]
+        col_min = np.min(col)
+        col_max = np.max(col)
+        
+        # Handle the case where min equals max (constant column)
+        if col_min == col_max:
+            normalized_with_sum[:, i] = 0.5  # or any constant value between 0 and 1
+        else:
+            normalized_with_sum[:, i] = (col - col_min) / (col_max - col_min)
+    
+    # Add the sum column
+    normalized_with_sum[:, m] = np.sum(normalized_with_sum[:, :m], axis=1)
+    
+    return normalized_with_sum
+
+
+def multi_feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+    # flips 'k' 1s in the y_train array by sorting them rows based on feature
+    features = feature
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    orig = 1 if pos_to_neg else 0
+    dest = 0 if pos_to_neg else 1
+    selected = np.where(y_train == orig)[0]
+    print(f"Number of {orig}s: {selected.shape}. Perturb_count: {perturb_count}")
+    if perturb_count > selected.shape[0]:
+        print(f"Setting all {orig} to {dest}")
+        y_train[selected] = dest
+    elif perturb_count == 0:
+        print("Not perturbing")
+    elif perturb_count > 0:
+        if isinstance(X_train, np.ndarray):
+            feature_cols = X_train[:,features]
+        elif isinstance(X_train, pd.DataFrame):
+            feature_cols = turn_to_ndarray(X_train[features])
+        selected_set = set(selected)
+        ## mix the two columns into one
+        normalized_with_sum = normalize_and_add_sum(feature_cols)
+        feature_col = normalized_with_sum[:, len(features)]
+        sorted_indices = np.argsort(feature_col)
+        if not ascending:
+            sorted_indices = np.flip(sorted_indices)
+        perturbed_idx = np.array([idx for idx in sorted_indices if idx in selected_set])[:perturb_count]
+        y_train[perturbed_idx] = dest
+    return y_train
+
 def feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
     # flips 'k' 1s in the y_train array by sorting them rows based on feature
     if perturb_count <0:
@@ -314,7 +386,7 @@ def dumb_perturb_flip_1_to_0(X_train, y_train, perturb_count, random_state):
 if __name__ == '__main__':
     print("sss")
     rows  = 100
-    X_train = np.ndarray((rows, 3))
+    X_train = np.random.randint(0,10, size=(rows, 3))
     X_train = pd.DataFrame(X_train, columns=['one', 'two', 'three'])
     y_train = np.random.randint(0, 2, size=(rows, 1))
     perturb_count=10
@@ -322,6 +394,8 @@ if __name__ == '__main__':
     random_state = np.random.RandomState(10)
     #feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    features=['one', 'two']
+    multi_feature_perturb_flip(X_train, y_train, perturb_count, random_state, features, pos_to_neg=True, ascending=True)
     #feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #total_ones = np.sum(y)

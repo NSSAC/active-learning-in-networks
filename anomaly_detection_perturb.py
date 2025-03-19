@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip
 
 import argparse
 
@@ -32,6 +32,7 @@ perturb_strategies = {
         'dumb_1_to_0': dumb_perturb_flip_1_to_0,
         'dumb_0_to_1': dumb_perturb_flip_0_to_1,
         'feature': feature_perturb_flip,
+        'multi_feature': multi_feature_perturb_flip,
         'feature_set': feature_perturb_set,
         'random_set': random_perturb_set,
         'feature_set_correct':feature_perturb_set_correctly,
@@ -51,7 +52,7 @@ active_learning_sampling_strategies = {
         'random_sampling': RandomSampler
         }
 
-feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct']
+feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct', 'multi_feature']
 
 active_learning_cost_func_types = {
         'nop': lambda x: 1,
@@ -107,6 +108,7 @@ parser.add_argument('--num_train_test_iterations', required=False, default=1, ty
 parser.add_argument('--perturb_count', required=False, type=int)
 parser.add_argument('--perturb_strategy_name', required=False, choices=perturb_strategies.keys())
 parser.add_argument('--perturb_feature', required=False)
+parser.add_argument('--perturb_features', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--perturb_ascending', type=int, required=False, choices=[0,1])
 parser.add_argument('--perturb_p2n', type=int, required=False, choices=[0,1])
 parser.add_argument('--save_anomaly_scores', type=str, required=False, help='Saves the anomaly scores from the first iteration')
@@ -163,15 +165,21 @@ num_perturb_iterations = args.num_perturb_iterations
 num_train_test_iterations = args.num_train_test_iterations
 perturb_count=args.perturb_count
 perturb_strategy_name = args.perturb_strategy_name
-args.perturb_feature
-args.perturb_p2n
-if perturb_strategy_name in feature_perturb_strategies  and (args.perturb_feature is None or args.perturb_p2n is None or args.perturb_ascending is None):
+if perturb_strategy_name in feature_perturb_strategies  and ((args.perturb_feature is None and args.perturb_features is None) or args.perturb_p2n is None or args.perturb_ascending is None):
     raise ValueError("Please pass a feature to sort by for perturbation, ascending/descending, and pos_to_neg")
 elif perturb_strategy_name in feature_perturb_strategies  :
     perturb_feature = args.perturb_feature
+    perturb_features = args.perturb_features
+    if len(perturb_features) > 0 and perturb_feature is not None:
+        raise ValueError("You can't have both a perturb feature and a list of perturb features")
+    elif perturb_feature is not None:
+        perturb_features = [perturb_feature]
+    if    len(perturb_features) == 1:
+        perturb_features = perturb_features[0]
+
     perturb_ascending = args.perturb_ascending
     perturb_pos_to_neg = args.perturb_p2n
-    perturb_strategy = partial(perturb_strategies[perturb_strategy_name], feature=perturb_feature, ascending=bool(perturb_ascending), pos_to_neg=bool(perturb_pos_to_neg))
+    perturb_strategy = partial(perturb_strategies[perturb_strategy_name], feature=perturb_features, ascending=bool(perturb_ascending), pos_to_neg=bool(perturb_pos_to_neg))
 else:
     perturb_strategy = perturb_strategies[perturb_strategy_name] if perturb_strategy_name is not None else None
     
