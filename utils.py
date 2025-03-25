@@ -251,6 +251,120 @@ def feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, 
         print(f"y_train={dest} sample {feature_col[set_dest][:3]}, y_train={orig} sample  {feature_col[set_orig][:3]}")
     print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
     return y_train
+def standardize(feature_cols):
+    """
+    Standardize each column of a NumPy array to have mean 0 and unit variance.
+    
+    Parameters:
+    -----------
+    feature_cols : numpy.ndarray
+        Input array of shape (n, m) where n is the number of samples and 
+        m is the number of features
+        
+    Returns:
+    --------
+    numpy.ndarray
+        Array of shape (n, m+1) where the first m columns are the standardized
+        features and the last column is the sum of the standardized features
+    """
+    # Get the shape of the input array
+    n, m = feature_cols.shape
+    
+    # Create a new array to store the standardized features
+    standardized_with_sum = np.zeros((n, m))
+    
+    # Standardize each column (z-score normalization)
+    for i in range(m):
+        col = feature_cols[:, i]
+        col_mean = np.mean(col)
+        col_std = np.std(col)
+        
+        # Handle the case where standard deviation is zero (constant column)
+        if col_std == 0:
+            standardized_with_sum[:, i] = 0  # zero for constant columns
+        else:
+            standardized_with_sum[:, i] = (col - col_mean) / col_std
+    
+    # Add the sum column
+    
+    return standardized_with_sum
+def standardize_and_add_sum(feature_cols):
+    """
+    Standardize each column of a NumPy array to have mean 0 and unit variance,
+    and add a new column that is the sum of the standardized columns.
+    
+    Parameters:
+    -----------
+    feature_cols : numpy.ndarray
+        Input array of shape (n, m) where n is the number of samples and 
+        m is the number of features
+        
+    Returns:
+    --------
+    numpy.ndarray
+        Array of shape (n, m+1) where the first m columns are the standardized
+        features and the last column is the sum of the standardized features
+    """
+    # Get the shape of the input array
+    n, m = feature_cols.shape
+    
+    # Create a new array to store the standardized features and the sum
+    standardized_with_sum = np.zeros((n, m + 1))
+    
+    # Standardize each column (z-score normalization)
+    for i in range(m):
+        col = feature_cols[:, i]
+        col_mean = np.mean(col)
+        col_std = np.std(col)
+        
+        # Handle the case where standard deviation is zero (constant column)
+        if col_std == 0:
+            standardized_with_sum[:, i] = 0  # zero for constant columns
+        else:
+            standardized_with_sum[:, i] = (col - col_mean) / col_std
+    
+    # Add the sum column
+    standardized_with_sum[:, m] = np.sum(standardized_with_sum[:, :m], axis=1)
+    
+    return standardized_with_sum
+def normalize(feature_cols):
+    """
+    Min-max normalize each column of a NumPy array and add a new column 
+    that is the sum of the normalized columns.
+    
+    Parameters:
+    -----------
+    feature_cols : numpy.ndarray
+        Input array of shape (n, m) where n is the number of samples and 
+        m is the number of features
+        
+    Returns:
+    --------
+    numpy.ndarray
+        Array of shape (n, m+1) where the first m columns are the normalized
+        features and the last column is the sum of the normalized features
+    """
+    # Get the shape of the input array
+    n, m = feature_cols.shape
+    
+    # Create a new array to store the normalized features and the sum
+    normalized_with_sum = np.zeros((n, m))
+    
+    # Min-max normalize each column
+    for i in range(m):
+        col = feature_cols[:, i]
+        col_min = np.min(col)
+        col_max = np.max(col)
+        
+        # Handle the case where min equals max (constant column)
+        if col_min == col_max:
+            normalized_with_sum[:, i] = 0.5  # or any constant value between 0 and 1
+        else:
+            normalized_with_sum[:, i] = (col - col_min) / (col_max - col_min)
+    
+    # Add the sum column
+    
+    return normalized_with_sum
 
 def normalize_and_add_sum(feature_cols):
     """
@@ -291,8 +405,96 @@ def normalize_and_add_sum(feature_cols):
     normalized_with_sum[:, m] = np.sum(normalized_with_sum[:, :m], axis=1)
     
     return normalized_with_sum
-
-
+def multi_feature_std_sum_squares_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+    # flips 'k' 1s in the y_train array by sorting them rows based on feature
+    features = feature
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    orig = 1 if pos_to_neg else 0
+    dest = 0 if pos_to_neg else 1
+    selected = np.where(y_train == orig)[0]
+    print(f"Number of {orig}s: {selected.shape}. Perturb_count: {perturb_count}")
+    if perturb_count > selected.shape[0]:
+        print(f"Setting all {orig} to {dest}")
+        y_train[selected] = dest
+    elif perturb_count == 0:
+        print("Not perturbing")
+    elif perturb_count > 0:
+        if isinstance(X_train, np.ndarray):
+            feature_cols = X_train[:,features]
+        elif isinstance(X_train, pd.DataFrame):
+            feature_cols = turn_to_ndarray(X_train[features])
+        selected_set = set(selected)
+        ## mix the two columns into one
+        standardized = standardize(feature_cols)
+        feature_col = np.sum(np.square(standardized[:, :]), axis=1)
+        sorted_indices = np.argsort(feature_col)
+        if not ascending:
+            sorted_indices = np.flip(sorted_indices)
+        perturbed_idx = np.array([idx for idx in sorted_indices if idx in selected_set])[:perturb_count]
+        y_train[perturbed_idx] = dest
+    return y_train
+def multi_feature_std_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+    # flips 'k' 1s in the y_train array by sorting them rows based on feature
+    features = feature
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    orig = 1 if pos_to_neg else 0
+    dest = 0 if pos_to_neg else 1
+    selected = np.where(y_train == orig)[0]
+    print(f"Number of {orig}s: {selected.shape}. Perturb_count: {perturb_count}")
+    if perturb_count > selected.shape[0]:
+        print(f"Setting all {orig} to {dest}")
+        y_train[selected] = dest
+    elif perturb_count == 0:
+        print("Not perturbing")
+    elif perturb_count > 0:
+        if isinstance(X_train, np.ndarray):
+            feature_cols = X_train[:,features]
+        elif isinstance(X_train, pd.DataFrame):
+            feature_cols = turn_to_ndarray(X_train[features])
+        selected_set = set(selected)
+        ## mix the two columns into one
+        standardized = standardize(feature_cols)
+        feature_col = np.sum(standardized[:, :], axis=1)
+        sorted_indices = np.argsort(feature_col)
+        if not ascending:
+            sorted_indices = np.flip(sorted_indices)
+        perturbed_idx = np.array([idx for idx in sorted_indices if idx in selected_set])[:perturb_count]
+        y_train[perturbed_idx] = dest
+    return y_train
+def multi_feature_perturb_flip_sum_squares(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+    # flips 'k' 1s in the y_train array by sorting them rows based on feature
+    features = feature
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    orig = 1 if pos_to_neg else 0
+    dest = 0 if pos_to_neg else 1
+    selected = np.where(y_train == orig)[0]
+    print(f"Number of {orig}s: {selected.shape}. Perturb_count: {perturb_count}")
+    if perturb_count > selected.shape[0]:
+        print(f"Setting all {orig} to {dest}")
+        y_train[selected] = dest
+    elif perturb_count == 0:
+        print("Not perturbing")
+    elif perturb_count > 0:
+        if isinstance(X_train, np.ndarray):
+            feature_cols = X_train[:,features]
+        elif isinstance(X_train, pd.DataFrame):
+            feature_cols = turn_to_ndarray(X_train[features])
+        selected_set = set(selected)
+        ## mix the two columns into one
+        normalized = normalize(feature_cols)
+        feature_col = np.sum(np.square(normalized), axis=1)
+        sorted_indices = np.argsort(feature_col)
+        if not ascending:
+            sorted_indices = np.flip(sorted_indices)
+        perturbed_idx = np.array([idx for idx in sorted_indices if idx in selected_set])[:perturb_count]
+        y_train[perturbed_idx] = dest
+    return y_train
 def multi_feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
     # flips 'k' 1s in the y_train array by sorting them rows based on feature
     features = feature
@@ -315,8 +517,8 @@ def multi_feature_perturb_flip(X_train, y_train, perturb_count, random_state, fe
             feature_cols = turn_to_ndarray(X_train[features])
         selected_set = set(selected)
         ## mix the two columns into one
-        normalized_with_sum = normalize_and_add_sum(feature_cols)
-        feature_col = normalized_with_sum[:, len(features)]
+        normalized = normalize(feature_cols)
+        feature_col = np.sum(normalized, axis=1)
         sorted_indices = np.argsort(feature_col)
         if not ascending:
             sorted_indices = np.flip(sorted_indices)

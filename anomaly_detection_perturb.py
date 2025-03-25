@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip
 
 import argparse
 
@@ -32,7 +32,10 @@ perturb_strategies = {
         'dumb_1_to_0': dumb_perturb_flip_1_to_0,
         'dumb_0_to_1': dumb_perturb_flip_0_to_1,
         'feature': feature_perturb_flip,
-        'multi_feature': multi_feature_perturb_flip,
+        'multi_feature_norm_sum': multi_feature_perturb_flip,
+        'multi_feature_norm_sum_square': multi_feature_perturb_flip,
+        'multi_feature_std_sum': multi_feature_std_perturb_flip,
+        'multi_feature_std_sum_square': multi_feature_std_sum_squares_perturb_flip,
         'feature_set': feature_perturb_set,
         'random_set': random_perturb_set,
         'feature_set_correct':feature_perturb_set_correctly,
@@ -52,7 +55,7 @@ active_learning_sampling_strategies = {
         'random_sampling': RandomSampler
         }
 
-feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct', 'multi_feature']
+feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct', 'multi_feature_norm_sum', 'multi_feature_norm_sum_square', 'multi_feature_std_sum', 'multi_feature_std_sum_square']
 
 active_learning_cost_func_types = {
         'nop': lambda x: 1,
