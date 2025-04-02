@@ -634,6 +634,16 @@ def active_learning_full_labeling(y_true, **kwargs):
     samples = create_uniform_array(S)
     sample_from_P_0 = (samples< S ).astype(int)
     return sample_from_P_0.to_numpy()
+def active_learning_oracle_perfect(y_true, query_idx, **kwargs):
+    return y_true[query_idx]
+
+def active_learning_oracle_uniform(y_true, query_idx, **kwargs):
+     error_prob = kwargs['active_learning_oracle_error_prob']
+     uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
+     choices = (uniform_sample<error_prob).astype(int).squeeze()
+     y_revealed = (choices-y_true[query_idx])**2
+     return y_revealed
+    
 def active_learning_full_missing_value(y_true, **kwargs):
     # MinMax normalize the anomaly scores
     y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)
