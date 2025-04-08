@@ -637,6 +637,52 @@ def active_learning_full_labeling(y_true, **kwargs):
 def active_learning_oracle_perfect(y_true, query_idx, **kwargs):
     return y_true[query_idx]
 
+import argparse
+
+def try_to_convert_to_number(v):
+    try:
+        v = int(v)
+    except ValueError:
+        pass  # Keep as string if not an integer
+    try:
+        v = float(v)
+        # Optional: convert to int if it's a whole number
+        if v.is_integer():
+            v = int(v)
+    except:
+        pass
+    return v
+
+def process_mapping(values):
+    mapping = {}
+    for item in values:
+            try:
+                k, v = item.split('=')
+                # Convert key and value appropriately
+                k = try_to_convert_to_number(k)
+                v = try_to_convert_to_number(v)
+                mapping[k] = v
+            except ValueError:
+                print(f"Warning: Skipping invalid key-value pair: {item}")
+    return mapping
+
+def active_learning_oracle_nonuniform_label(y_true, query_idx, **kwargs):
+     error_prob_map = kwargs['active_learning_oracle_error_prob_map']
+     f = np.vectorize(lambda x: error_prob_map.get(x,x))
+     error_prob_array = f(y_true[query_idx])
+     error_prob_array.resize((query_idx.shape[0], 1))
+     uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
+     choices = (uniform_sample<error_prob_array).astype(int).squeeze()
+     y_revealed = (choices-y_true[query_idx])**2
+     return y_revealed
+def active_learning_oracle_nonuniform_bins(y_true, query_idx, **kwargs):
+     error_prob_map = kwargs['active_learning_oracle_error_prob_map']
+     error_feature = kwargs['active_learning_oracle_error_feature']
+
+     uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
+     choices = (uniform_sample<error_prob).astype(int).squeeze()
+     y_revealed = (choices-y_true[query_idx])**2
+     return y_revealed
 def active_learning_oracle_uniform(y_true, query_idx, **kwargs):
      error_prob = kwargs['active_learning_oracle_error_prob']
      uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))

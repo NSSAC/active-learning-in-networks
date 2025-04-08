@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping
 
 import argparse
 
@@ -59,7 +59,8 @@ feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_s
 
 active_learning_oracle_strategies = {
         'perfect': active_learning_oracle_perfect,
-        'uniform': active_learning_oracle_uniform
+        'uniform': active_learning_oracle_uniform,
+        'nonuniform_label': active_learning_oracle_nonuniform_label
         }
 active_learning_cost_func_types = {
         'nop': lambda x: 1,
@@ -133,6 +134,7 @@ parser.add_argument('--active_learning_cost_feature', type=str, required=False)
 parser.add_argument('--active_learning_cost_func_type', type=str, choices=active_learning_cost_func_types, required=False, default='nop')
 parser.add_argument('--active_learning_oracle_strategy', type=str, choices=active_learning_oracle_strategies.keys(), required=False, default='perfect')
 parser.add_argument('--active_learning_oracle_error_prob', type=float, required=False, default=0.0)
+parser.add_argument('--active_learning_oracle_error_prob_map', nargs='+', required=False)
 parser.add_argument('--active_learning_sampling_strategy', type=str, choices=active_learning_sampling_strategies.keys(), required=False, default='uncertainty_sampling_entropy')
 parser.add_argument('--path_to_save_model', required=False, type=str)
 parser.add_argument('--path_to_save_test_idx', required=False, type=str)
@@ -209,6 +211,9 @@ if active_learning:
     active_learning_cost_func = active_learning_cost_func_types[active_learning_cost_func_type]
     active_learning_sampling_strategy = active_learning_sampling_strategies[args.active_learning_sampling_strategy]
     active_learning_oracle_strategy = active_learning_oracle_strategies[args.active_learning_oracle_strategy]
+    active_learning_oracle_error_prob_map = args.active_learning_oracle_error_prob_map
+    if active_learning_oracle_error_prob_map is not None:
+        active_learning_oracle_error_prob_map = process_mapping(active_learning_oracle_error_prob_map)
     active_learning_oracle_error_prob = args.active_learning_oracle_error_prob
 
 if method_name in gnn_methods:
@@ -351,7 +356,7 @@ for sub_features in feature_sets:
                     else:
                         labeling_cost = None
 
-                    y_revealed[query_idx] = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob)
+                    y_revealed[query_idx] = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map)
                     if not active_learning_repeat_samples:
                         candidates -= set(query_idx)
                     if active_learning_partial_fit :
