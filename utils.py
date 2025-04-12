@@ -585,27 +585,6 @@ def dumb_perturb_flip_1_to_0(X_train, y_train, perturb_count, random_state):
     else:
         print("Not perturbing")
     return y_train
-if __name__ == '__main__':
-    print("sss")
-    rows  = 100
-    X_train = np.random.randint(0,10, size=(rows, 3))
-    X_train = pd.DataFrame(X_train, columns=['one', 'two', 'three'])
-    y_train = np.random.randint(0, 2, size=(rows, 1))
-    perturb_count=10
-    feature='two'
-    random_state = np.random.RandomState(10)
-    #feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
-    feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
-    features=['one', 'two']
-    multi_feature_perturb_flip(X_train, y_train, perturb_count, random_state, features, pos_to_neg=True, ascending=True)
-    #feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
-    #random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
-    #total_ones = np.sum(y)
-    #for i in list(np.random.randint(low=5, high=70 + 1, size=10))+[0]:
-    #    new_x, new_y = dumb_perturb_flip(x, y, i, random_state)
-    #    unuequal = np.where(y != new_y)[0]
-    #    assert(unuequal.shape[0] == min(i, total_ones))
-    #    assert(all([new_y[j] ==0 for j in unuequal]))
         
 from skactiveml.utils import MISSING_LABEL
 def active_learning_threshold_labeling(y_true, **kwargs):
@@ -665,6 +644,27 @@ def process_mapping(values):
             except ValueError:
                 print(f"Warning: Skipping invalid key-value pair: {item}")
     return mapping
+def active_learning_oracle_nonuniform_feature_bins(y_true, query_idx, **kwargs):
+     error_prob_map = kwargs['active_learning_oracle_error_prob_map']
+     error_prob_feature = kwargs['active_learning_oracle_error_prob_feature']
+     features = kwargs['full_features']
+     feature_col = features[error_prob_feature]
+     values = feature_col.iloc[query_idx]
+     if 'min' not in error_prob_map.keys():
+         raise ValueError("The error probability map must contain the value used from max-highest bin and min-lowest bin")
+     bins_values = [error_prob_map['min']]
+     bins = []
+     for key in sorted([k for k in error_prob_map.keys() if k != 'max' and k !='min']):
+         bins.append(key)
+         bins_values.append(error_prob_map[key])
+     bins_values = np.array(bins_values)
+     error_prob_bins = np.digitize(values,bins=bins)
+     #error_prob_array = np.array([bins[i] for i in error_prob_bins])
+     error_prob_array = bins_values[error_prob_bins].reshape(-1,1)
+     uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
+     choices = (uniform_sample<error_prob_array).astype(int).squeeze()
+     y_revealed = (choices-y_true[query_idx])**2
+     return y_revealed
 
 def active_learning_oracle_nonuniform_label(y_true, query_idx, **kwargs):
      error_prob_map = kwargs['active_learning_oracle_error_prob_map']
@@ -673,14 +673,6 @@ def active_learning_oracle_nonuniform_label(y_true, query_idx, **kwargs):
      error_prob_array.resize((query_idx.shape[0], 1))
      uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
-     y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed
-def active_learning_oracle_nonuniform_bins(y_true, query_idx, **kwargs):
-     error_prob_map = kwargs['active_learning_oracle_error_prob_map']
-     error_feature = kwargs['active_learning_oracle_error_feature']
-
-     uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
-     choices = (uniform_sample<error_prob).astype(int).squeeze()
      y_revealed = (choices-y_true[query_idx])**2
      return y_revealed
 def active_learning_oracle_uniform(y_true, query_idx, **kwargs):
@@ -694,3 +686,28 @@ def active_learning_full_missing_value(y_true, **kwargs):
     # MinMax normalize the anomaly scores
     y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)
     return y
+if __name__ == '__main__':
+    print("sss")
+    rows  = 100
+    X_train = np.random.randint(0,10, size=(rows, 3))
+    X_train = pd.DataFrame(X_train, columns=['one', 'two', 'three'], index=range(100,100+rows))
+    y_train = np.random.randint(0, 2, size=rows)
+    perturb_count=10
+    feature='two'
+    random_state = np.random.RandomState(10)
+    #feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    #feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    #features=['one', 'two']
+    #multi_feature_perturb_flip(X_train, y_train, perturb_count, random_state, features, pos_to_neg=True, ascending=True)
+    query_idx = np.array([0,2,4,6,8])
+    active_learning_oracle_error_prob_map = {'min':0.4, 5: 0.1, 7: 0.0}
+    active_learning_oracle_error_feature = 'two'
+    print(active_learning_oracle_nonuniform_feature_bins(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train))
+    #feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    #random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    #total_ones = np.sum(y)
+    #for i in list(np.random.randint(low=5, high=70 + 1, size=10))+[0]:
+    #    new_x, new_y = dumb_perturb_flip(x, y, i, random_state)
+    #    unuequal = np.where(y != new_y)[0]
+    #    assert(unuequal.shape[0] == min(i, total_ones))
+    #    assert(all([new_y[j] ==0 for j in unuequal]))
