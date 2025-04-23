@@ -614,7 +614,7 @@ def active_learning_full_labeling(y_true, **kwargs):
     sample_from_P_0 = (samples< S ).astype(int)
     return sample_from_P_0.to_numpy()
 def active_learning_oracle_perfect(y_true, query_idx, **kwargs):
-    return y_true[query_idx]
+    return y_true[query_idx], 0, 0, 0
 
 import argparse
 
@@ -644,6 +644,35 @@ def process_mapping(values):
             except ValueError:
                 print(f"Warning: Skipping invalid key-value pair: {item}")
     return mapping
+error_prob_feature_functional_map ={
+        'linear': lambda x, scaler, constant: x*scaler + constant,
+        'logarithmic': lambda x, scaler, constant: np.log10(x)*scaler + constant,
+        'logarithmic_shifted': lambda x, scaler, constant: np.log10(x+max(0, 1-x.min()))*scaler + constant,
+        }
+
+def count_edits(choices, y_true):
+     zero_to_one_errors = (y_true[np.argwhere(choices == 1)] == 0).sum()
+     one_to_zero_errors = (y_true[np.argwhere(choices == 1)] == 1).sum()
+     return zero_to_one_errors, one_to_zero_errors
+
+def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx, **kwargs):
+     error_prob_func = error_prob_feature_functional_map[kwargs['active_learning_oracle_error_prob_func']]
+     error_prob_scaler = kwargs['active_learning_oracle_error_prob_func_scaler']
+     error_prob_constant = kwargs['active_learning_oracle_error_prob_func_constant']
+     error_prob_feature = kwargs['active_learning_oracle_error_prob_feature']
+     error_prob_max = kwargs['active_learning_oracle_error_prob']
+     error_prob_clip = kwargs['active_learning_oracle_error_prob_func_clip']
+     features = kwargs['full_features']
+     feature_col = features[error_prob_feature]
+     values = feature_col.iloc[query_idx]
+     transformed_values = error_prob_func(values, error_prob_scaler, error_prob_constant)
+     min_v, max_v = transformed_values.min(), transformed_values.max()
+     error_prob_array = np.minimum(error_prob_clip,(error_prob_max * (transformed_values-min_v)/(max_v-min_v))).to_numpy().reshape(-1,1)
+     uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
+     choices = (uniform_sample<error_prob_array).astype(int).squeeze()
+     zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])
+     y_revealed = (choices-y_true[query_idx])**2
+     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum()
 def active_learning_oracle_nonuniform_feature_bins(y_true, query_idx, **kwargs):
      error_prob_map = kwargs['active_learning_oracle_error_prob_map']
      error_prob_feature = kwargs['active_learning_oracle_error_prob_feature']
@@ -663,8 +692,9 @@ def active_learning_oracle_nonuniform_feature_bins(y_true, query_idx, **kwargs):
      error_prob_array = bins_values[error_prob_bins].reshape(-1,1)
      uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
+     zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed
+     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum()
 
 def active_learning_oracle_nonuniform_label(y_true, query_idx, **kwargs):
      error_prob_map = kwargs['active_learning_oracle_error_prob_map']
@@ -673,14 +703,16 @@ def active_learning_oracle_nonuniform_label(y_true, query_idx, **kwargs):
      error_prob_array.resize((query_idx.shape[0], 1))
      uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
+     zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed
+     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum()
 def active_learning_oracle_uniform(y_true, query_idx, **kwargs):
      error_prob = kwargs['active_learning_oracle_error_prob']
      uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
      choices = (uniform_sample<error_prob).astype(int).squeeze()
+     zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed
+     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum()
     
 def active_learning_full_missing_value(y_true, **kwargs):
     # MinMax normalize the anomaly scores
@@ -691,6 +723,9 @@ if __name__ == '__main__':
     rows  = 100
     X_train = np.random.randint(0,10, size=(rows, 3))
     X_train = pd.DataFrame(X_train, columns=['one', 'two', 'three'], index=range(100,100+rows))
+    X_train.loc[100, 'one'] = 1
+    X_train.loc[100, 'two'] = 0
+    X_train.loc[100, 'three'] = 1
     y_train = np.random.randint(0, 2, size=rows)
     perturb_count=10
     feature='two'
@@ -703,6 +738,9 @@ if __name__ == '__main__':
     active_learning_oracle_error_prob_map = {'min':0.4, 5: 0.1, 7: 0.0}
     active_learning_oracle_error_feature = 'two'
     print(active_learning_oracle_nonuniform_feature_bins(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train))
+    active_learning_oracle_error_prob_map = {'min':0.4, 5: 0.1, 7: 0.0}
+    active_learning_oracle_error_feature = 'two'
+    #print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob=0.2, active_learning_oracle_error_prob_func_clip=0.75))
     #feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #total_ones = np.sum(y)
