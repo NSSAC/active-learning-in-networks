@@ -644,10 +644,29 @@ def process_mapping(values):
             except ValueError:
                 print(f"Warning: Skipping invalid key-value pair: {item}")
     return mapping
+def logarithmic_shifted(values, scaler, constant, max_prob, min_prob):
+    """Shifts the values to start from 1. Applies log10 to all the values. 
+    Min-max normalizes them to be in the range [0,1]. Scales them up according
+    to a scaler. Clips them up and down. 
+
+    constant: shifts the function left and right
+    scaler: scales the function"""
+    # Applying the log function with a shift
+    transformed_values= np.log10(values+max(0, 1-values.min())+constant)
+    # min-max normalization
+    min_v, max_v = transformed_values.min(), transformed_values.max()
+    normalized = (transformed_values-min_v)/(max_v-min_v)
+    # scaling
+    scaled = scaler * normalized
+    # clipping
+    error_prob_array = np.maximum(min_prob, np.minimum(max_prob,scaled).to_numpy().reshape(-1,1))
+    return error_prob_array
+
+
 error_prob_feature_functional_map ={
-        'linear': lambda x, scaler, constant: x*scaler + constant,
-        'logarithmic': lambda x, scaler, constant: np.log10(x)*scaler + constant,
-        'logarithmic_shifted': lambda x, scaler, constant: np.log10(x+max(0, 1-x.min()))*scaler + constant,
+        'linear': lambda x, scaler, constant, max_prob, min_prob: x*scaler + constant,
+        'logarithmic': lambda x, scaler, constant, max_prob, min_prob: np.log10(x)*scaler + constant,
+        'logarithmic_shifted': logarithmic_shifted,
         }
 
 def count_edits(choices, y_true):
@@ -660,14 +679,12 @@ def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx, **kw
      error_prob_scaler = kwargs['active_learning_oracle_error_prob_func_scaler']
      error_prob_constant = kwargs['active_learning_oracle_error_prob_func_constant']
      error_prob_feature = kwargs['active_learning_oracle_error_prob_feature']
-     error_prob_max = kwargs['active_learning_oracle_error_prob']
-     error_prob_clip = kwargs['active_learning_oracle_error_prob_func_clip']
+     error_prob_max = kwargs['active_learning_oracle_error_prob_func_max']
+     error_prob_min = kwargs['active_learning_oracle_error_prob_func_min']
      features = kwargs['full_features']
      feature_col = features[error_prob_feature]
      values = feature_col.iloc[query_idx]
-     transformed_values = error_prob_func(values, error_prob_scaler, error_prob_constant)
-     min_v, max_v = transformed_values.min(), transformed_values.max()
-     error_prob_array = np.minimum(error_prob_clip,(error_prob_max * (transformed_values-min_v)/(max_v-min_v))).to_numpy().reshape(-1,1)
+     error_prob_array = error_prob_func(values, error_prob_scaler, error_prob_constant, error_prob_max, error_prob_min)
      uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
      zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])

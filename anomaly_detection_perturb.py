@@ -140,7 +140,8 @@ parser.add_argument('--active_learning_oracle_error_prob_feature', type=str, req
 parser.add_argument('--active_learning_oracle_error_prob_func', choices=error_prob_feature_functional_map.keys(), type=str, required=False)
 parser.add_argument('--active_learning_oracle_error_prob_func_constant', type=float, required=False, default=0)
 parser.add_argument('--active_learning_oracle_error_prob_func_scaler', type=float, required=False, default=1)
-parser.add_argument('--active_learning_oracle_error_prob_func_clip', type=float, required=False, default=1)
+parser.add_argument('--active_learning_oracle_error_prob_func_max', type=float, required=False, default=1)
+parser.add_argument('--active_learning_oracle_error_prob_func_min', type=float, required=False, default=0)
 parser.add_argument('--active_learning_sampling_strategy', type=str, choices=active_learning_sampling_strategies.keys(), required=False, default='uncertainty_sampling_entropy')
 parser.add_argument('--path_to_save_model', required=False, type=str)
 parser.add_argument('--path_to_save_test_idx', required=False, type=str)
@@ -224,7 +225,8 @@ if active_learning:
     active_learning_oracle_error_prob_func = args.active_learning_oracle_error_prob_func
     active_learning_oracle_error_prob_func_constant = args.active_learning_oracle_error_prob_func_constant
     active_learning_oracle_error_prob_func_scaler = args.active_learning_oracle_error_prob_func_scaler
-    active_learning_oracle_error_prob_func_clip = args.active_learning_oracle_error_prob_func_clip
+    active_learning_oracle_error_prob_func_max = args.active_learning_oracle_error_prob_func_max 
+    active_learning_oracle_error_prob_func_min = args.active_learning_oracle_error_prob_func_min 
 
 if method_name in gnn_methods:
     gnn=True
@@ -365,7 +367,7 @@ for sub_features in feature_sets:
                 else:
                     labeling_cost = None
 
-                y_changed, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_clip=active_learning_oracle_error_prob_func_clip )
+                y_changed, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min)
                 y_revealed[query_idx] = y_changed
                 if not active_learning_repeat_samples:
                     candidates -= set(query_idx)
