@@ -660,6 +660,7 @@ def logarithmic_shifted(values, scaler, constant, max_prob, min_prob):
     scaled = scaler * normalized
     # clipping
     error_prob_array = np.maximum(min_prob, np.minimum(max_prob,scaled).to_numpy().reshape(-1,1))
+    print(f"Average probabity of data {error_prob_array.sum()/error_prob_array.shape[0]}", flush=True)
     return error_prob_array
 
 
@@ -674,6 +675,11 @@ def count_edits(choices, y_true):
      one_to_zero_errors = (y_true[np.argwhere(choices == 1)] == 1).sum()
      return zero_to_one_errors, one_to_zero_errors
 
+class PersistentErrorProbArray:
+      def __init__(self, error_prob_array):
+          self.error_prob_array = error_prob_array
+persistent_error_prob_array = None
+
 def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx, **kwargs):
      error_prob_func = error_prob_feature_functional_map[kwargs['active_learning_oracle_error_prob_func']]
      error_prob_scaler = kwargs['active_learning_oracle_error_prob_func_scaler']
@@ -683,8 +689,10 @@ def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx, **kw
      error_prob_min = kwargs['active_learning_oracle_error_prob_func_min']
      features = kwargs['full_features']
      feature_col = features[error_prob_feature]
-     values = feature_col.iloc[query_idx]
-     error_prob_array = error_prob_func(values, error_prob_scaler, error_prob_constant, error_prob_max, error_prob_min)
+     global persistent_error_prob_array
+     if persistent_error_prob_array is None:
+         persistent_error_prob_array  = error_prob_func(feature_col, error_prob_scaler, error_prob_constant, error_prob_max, error_prob_min)
+     error_prob_array = persistent_error_prob_array[query_idx]
      uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
      zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])
@@ -752,12 +760,16 @@ if __name__ == '__main__':
     #features=['one', 'two']
     #multi_feature_perturb_flip(X_train, y_train, perturb_count, random_state, features, pos_to_neg=True, ascending=True)
     query_idx = np.array([0,2,4,6,8])
+    #active_learning_oracle_error_prob_map = {'min':0.4, 5: 0.1, 7: 0.0}
+    #active_learning_oracle_error_feature = 'two'
+    #print(active_learning_oracle_nonuniform_feature_bins(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train))
     active_learning_oracle_error_prob_map = {'min':0.4, 5: 0.1, 7: 0.0}
     active_learning_oracle_error_feature = 'two'
-    print(active_learning_oracle_nonuniform_feature_bins(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train))
-    active_learning_oracle_error_prob_map = {'min':0.4, 5: 0.1, 7: 0.0}
-    active_learning_oracle_error_feature = 'two'
-    #print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob=0.2, active_learning_oracle_error_prob_func_clip=0.75))
+    print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
+    query_idx = np.array([0,2,4,6,8])
+    print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
+    query_idx = np.array([0,3,1,6,8])
+    print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
     #feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #total_ones = np.sum(y)

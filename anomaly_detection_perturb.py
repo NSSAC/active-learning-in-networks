@@ -350,6 +350,7 @@ for sub_features in feature_sets:
             else:
                 termination_condition = reached_total_cycles
             t = 0
+            cu_oracle_total_errors, cu_oracle_zero_to_one_errors, cu_oracle_one_to_zero_errors = 0, 0, 0
             while not termination_condition(t, candidates):
                 s = time()
                 cand_list = list(candidates)
@@ -369,6 +370,9 @@ for sub_features in feature_sets:
 
                 y_changed, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min)
                 y_revealed[query_idx] = y_changed
+                cu_oracle_total_errors+=oracle_total_errors
+                cu_oracle_zero_to_one_errors+=oracle_zero_to_one_errors
+                cu_oracle_one_to_zero_errors+=oracle_one_to_zero_errors
                 if not active_learning_repeat_samples:
                     candidates -= set(query_idx)
                 if active_learning_partial_fit :
@@ -391,6 +395,9 @@ for sub_features in feature_sets:
                     log_output['oracle_zero_to_one_errors'] = int(oracle_zero_to_one_errors)
                     log_output['oracle_one_to_zero_errors'] = int(oracle_one_to_zero_errors)
                     log_output['oracle_total_errors'] = int(oracle_total_errors)
+                    log_output['cu_oracle_zero_to_one_errors'] = int(cu_oracle_zero_to_one_errors)
+                    log_output['cu_oracle_one_to_zero_errors'] = int(cu_oracle_one_to_zero_errors)
+                    log_output['cu_oracle_total_errors'] = int(cu_oracle_total_errors)
                     with open(log, 'a') as fout:
                         fout.write(json.dumps(log_output)+'\n')
                 t+=1
