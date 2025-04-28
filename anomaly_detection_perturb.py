@@ -275,7 +275,7 @@ print(f"Non-anomaly (0): {value_counts[0]:,d} ({value_counts[0]/len(data_df):.3%
 print(f"Anomaly (1):     {value_counts[1]:,d} ({value_counts[1]/len(data_df):.3%})")
 
 # Re-number nodes
-data_df = data_df.reset_index(drop=True)
+data_df = data_df.reset_index(drop=False)
 vertex_to_id_map = data_df[node_id_col_label].reset_index().set_index(node_id_col_label).to_dict()['index']
 relationships[source_col_label] = relationships[source_col_label].map(vertex_to_id_map)
 relationships[target_col_label] = relationships[target_col_label].map(vertex_to_id_map)
@@ -368,7 +368,7 @@ for sub_features in feature_sets:
                 else:
                     labeling_cost = None
 
-                y_changed, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min)
+                y_changed, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, node_id_col_label=node_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min)
                 y_revealed[query_idx] = y_changed
                 cu_oracle_total_errors+=oracle_total_errors
                 cu_oracle_zero_to_one_errors+=oracle_zero_to_one_errors
@@ -398,6 +398,10 @@ for sub_features in feature_sets:
                     log_output['cu_oracle_zero_to_one_errors'] = int(cu_oracle_zero_to_one_errors)
                     log_output['cu_oracle_one_to_zero_errors'] = int(cu_oracle_one_to_zero_errors)
                     log_output['cu_oracle_total_errors'] = int(cu_oracle_total_errors)
+                    log_output['queried_node_ids'] = queried_node_ids.to_list()
+                    log_output['queried_node_probs'] = [float(s) for s in queried_node_probs]
+                    log_output['selected_node_idx'] = selected_node_idx
+ 
                     with open(log, 'a') as fout:
                         fout.write(json.dumps(log_output)+'\n')
                 t+=1

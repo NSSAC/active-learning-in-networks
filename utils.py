@@ -613,10 +613,8 @@ def active_learning_full_labeling(y_true, **kwargs):
     samples = create_uniform_array(S)
     sample_from_P_0 = (samples< S ).astype(int)
     return sample_from_P_0.to_numpy()
-def active_learning_oracle_perfect(y_true, query_idx, **kwargs):
-    return y_true[query_idx], 0, 0, 0
-
-import argparse
+def active_learning_oracle_perfect(y_true, query_idx,node_id_col_label, full_features, **kwargs):
+    return y_true[query_idx], 0, 0, 0, full_features[node_id_col_label].iloc[query_idx], np.zeros((query_idx.shape[0])), []
 
 def try_to_convert_to_number(v):
     try:
@@ -680,14 +678,14 @@ class PersistentErrorProbArray:
           self.error_prob_array = error_prob_array
 persistent_error_prob_array = None
 
-def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx, **kwargs):
+def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx,node_id_col_label, full_features, **kwargs):
      error_prob_func = error_prob_feature_functional_map[kwargs['active_learning_oracle_error_prob_func']]
      error_prob_scaler = kwargs['active_learning_oracle_error_prob_func_scaler']
      error_prob_constant = kwargs['active_learning_oracle_error_prob_func_constant']
      error_prob_feature = kwargs['active_learning_oracle_error_prob_feature']
      error_prob_max = kwargs['active_learning_oracle_error_prob_func_max']
      error_prob_min = kwargs['active_learning_oracle_error_prob_func_min']
-     features = kwargs['full_features']
+     features = full_features
      feature_col = features[error_prob_feature]
      global persistent_error_prob_array
      if persistent_error_prob_array is None:
@@ -697,8 +695,8 @@ def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx, **kw
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
      zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum()
-def active_learning_oracle_nonuniform_feature_bins(y_true, query_idx, **kwargs):
+     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[node_id_col_label].iloc[query_idx], error_prob_array.reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
+def active_learning_oracle_nonuniform_feature_bins(y_true, query_idx,node_id_col_label, full_features, **kwargs):
      error_prob_map = kwargs['active_learning_oracle_error_prob_map']
      error_prob_feature = kwargs['active_learning_oracle_error_prob_feature']
      features = kwargs['full_features']
@@ -719,9 +717,9 @@ def active_learning_oracle_nonuniform_feature_bins(y_true, query_idx, **kwargs):
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
      zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum()
+     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[node_id_col_label].iloc[query_idx], error_prob_array.reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
 
-def active_learning_oracle_nonuniform_label(y_true, query_idx, **kwargs):
+def active_learning_oracle_nonuniform_label(y_true, query_idx,node_id_col_label, full_features, **kwargs):
      error_prob_map = kwargs['active_learning_oracle_error_prob_map']
      f = np.vectorize(lambda x: error_prob_map.get(x,x))
      error_prob_array = f(y_true[query_idx])
@@ -730,14 +728,14 @@ def active_learning_oracle_nonuniform_label(y_true, query_idx, **kwargs):
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
      zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum()
-def active_learning_oracle_uniform(y_true, query_idx, **kwargs):
+     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[node_id_col_label].iloc[query_idx], error_prob_array.reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
+def active_learning_oracle_uniform(y_true, query_idx,node_id_col_label, full_features, **kwargs):
      error_prob = kwargs['active_learning_oracle_error_prob']
      uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
      choices = (uniform_sample<error_prob).astype(int).squeeze()
      zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum()
+     return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[node_id_col_label].iloc[query_idx], [error_prob] * query_idx.shape[0], np.argwhere(choices == 1).reshape(-1).tolist()
     
 def active_learning_full_missing_value(y_true, **kwargs):
     # MinMax normalize the anomaly scores
