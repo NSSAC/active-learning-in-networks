@@ -173,7 +173,7 @@ def change_to_ohe(df, col):
     if set(vals).intersection(set(df.columns.tolist())):
         raise ValueError("A value in the categorical column already exists as a column in the df")
     return df.join(pd.get_dummies(df['node_type']).astype(int)).drop(labels=[col], axis=1), vals
-def random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+def random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, **kwargs):
     # sets 'k' 1s in the y_train array by sorting them rows based on feature
     if perturb_count <0:
         raise ValueError("Can't perturb 0 values")
@@ -192,7 +192,7 @@ def random_perturb_set(X_train, y_train, perturb_count, random_state, feature, p
         y_train[set_dest_idx] = dest
     print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
     return y_train
-def feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+def feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, **kwargs):
     # sets all the 1s in the first 'k' samples as sorted by 'feature' to be 1
     if perturb_count <0:
         raise ValueError("Can't perturb 0 values")
@@ -223,7 +223,7 @@ def feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state,
         #print(f"y_train={dest} sample {feature_col[set_dest][:3]}, y_train={orig} sample  {feature_col[set_orig][:3]}")
     print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
     return y_train
-def feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True):
+def feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, **kwargs):
     # sets 'k' 1s in the y_train array by sorting them rows based on feature
     if perturb_count <0:
         raise ValueError("Can't perturb 0 values")
@@ -244,13 +244,52 @@ def feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, 
         sorted_indices = np.argsort(feature_col)
         if not ascending:
             sorted_indices = np.flip(sorted_indices)
+        # These will be set to 'dest' correctly
         set_dest = sorted_indices[:min(perturb_count, sorted_indices.shape[0])]
+        # These will be set to orig incorrectly (potentially)
         set_orig = sorted_indices[min(perturb_count, sorted_indices.shape[0]):]
         y_train[set_dest] = dest
         y_train[set_orig] = orig
         print(f"y_train={dest} sample {feature_col[set_dest][:3]}, y_train={orig} sample  {feature_col[set_orig][:3]}")
     print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
     return y_train
+def feature_perturb_set_with_error(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, **kwargs):
+    # sets 'k' elements to 0/1 (pos_to_neg/!pos_to_neg) in the y_train array by sorting them rows based on feature
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    orig = 1 if pos_to_neg else 0
+    dest = 0 if pos_to_neg else 1
+    if 'perturb_error_prob' not in kwargs or kwargs['perturb_error_prob'] is None:
+        raise ValueError("Please set error prob for feature_perturb_set_with_error")
+    uniform_error_prob = kwargs['perturb_error_prob']
+    print(f"Perturb_count: {perturb_count}")
+    if perturb_count > y_train.shape[0]:
+        print(f"Setting all y_train to {dest}")
+        y_train[:] = dest
+    elif perturb_count == 0:
+        print("Not perturbing")
+    elif perturb_count > 0:
+        if isinstance(X_train, np.ndarray):
+            feature_col = X_train[:,feature]
+        elif isinstance(X_train, pd.DataFrame):
+            feature_col = turn_to_ndarray(X_train[feature])
+        sorted_indices = np.argsort(feature_col)
+        if not ascending:
+            sorted_indices = np.flip(sorted_indices)
+        # These will be set to 'dest' correctly
+        set_dest = sorted_indices[:min(perturb_count, sorted_indices.shape[0])]
+        uniform_sample = np.random.uniform(size=(set_dest.shape[0]))
+        choices = (uniform_sample<uniform_error_prob).astype(int).squeeze()
+        set_dest = set_dest[~(choices == 1)]
+        y_train[:] = orig
+        y_train[set_dest] = dest
+        print(f"y_train={dest} sample {feature_col[set_dest][:3]}, y_train={orig} sample", flush=True)
+    print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)", flush=True)
+    return y_train
+# Sort the indices by the target feature
+# For the top-k elements, label them with some error probability e
+
 def standardize(feature_cols):
     """
     Standardize each column of a NumPy array to have mean 0 and unit variance.
@@ -761,14 +800,14 @@ if __name__ == '__main__':
     #active_learning_oracle_error_prob_map = {'min':0.4, 5: 0.1, 7: 0.0}
     #active_learning_oracle_error_feature = 'two'
     #print(active_learning_oracle_nonuniform_feature_bins(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train))
-    active_learning_oracle_error_prob_map = {'min':0.4, 5: 0.1, 7: 0.0}
-    active_learning_oracle_error_feature = 'two'
-    print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
-    query_idx = np.array([0,2,4,6,8])
-    print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
-    query_idx = np.array([0,3,1,6,8])
-    print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
-    #feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
+    #active_learning_oracle_error_prob_map = {'min':0.4, 5: 0.1, 7: 0.0}
+    #active_learning_oracle_error_feature = 'two'
+    #print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
+    #query_idx = np.array([0,2,4,6,8])
+    #print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
+    #query_idx = np.array([0,3,1,6,8])
+    #print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
+    feature_perturb_set_with_error(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, perturb_error_prob=0.3)
     #random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #total_ones = np.sum(y)
     #for i in list(np.random.randint(low=5, high=70 + 1, size=10))+[0]:

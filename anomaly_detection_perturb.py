@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_with_error
 
 import argparse
 
@@ -37,6 +37,7 @@ perturb_strategies = {
         'multi_feature_std_sum': multi_feature_std_perturb_flip,
         'multi_feature_std_sum_square': multi_feature_std_sum_squares_perturb_flip,
         'feature_set': feature_perturb_set,
+        'feature_set_uniform_error': feature_perturb_set_with_error,
         'random_set': random_perturb_set,
         'feature_set_correct':feature_perturb_set_correctly,
         }
@@ -55,7 +56,7 @@ active_learning_sampling_strategies = {
         'random_sampling': RandomSampler
         }
 
-feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct', 'multi_feature_norm_sum', 'multi_feature_norm_sum_square', 'multi_feature_std_sum', 'multi_feature_std_sum_square']
+feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct', 'multi_feature_norm_sum', 'multi_feature_norm_sum_square', 'multi_feature_std_sum', 'multi_feature_std_sum_square', 'feature_set_uniform_error']
 
 active_learning_oracle_strategies = {
         'perfect': active_learning_oracle_perfect,
@@ -106,20 +107,21 @@ parser.add_argument('--individual_features', action='store_true')
 parser.add_argument('--ignore_missing_features', action='store_true')
 parser.add_argument('--undirected', action='store_false', dest='directed',
                    help='If specified, treat the graph as undirected (default: directed)')
-parser.add_argument('--output', help='results output json', required=True)
+parser.add_argument('--output', help='results output json', required=False)
 parser.add_argument('--log', help='file to write the logs from the experiment', required=False)
 parser.add_argument('--log_freq', help='Cycle frequency to log', required=False, default=1, type=int)
 parser.add_argument('--method_name', help='The method used for anomaly detection', choices=methods.keys())
 parser.add_argument('--test_size', required=False, default=0.1, type=float)
 parser.add_argument('--train_test_seed', required=False, default=47, type=int)
 parser.add_argument('--perturb_seed', required=False, default=47, type=int)
-parser.add_argument('--num_perturb_iterations', required=False, default=5, type=int)
+#parser.add_argument('--num_perturb_iterations', required=False, default=5, type=int)
 parser.add_argument('--perturb_count', required=False, type=int)
 parser.add_argument('--perturb_strategy_name', required=False, choices=perturb_strategies.keys())
 parser.add_argument('--perturb_feature', required=False)
 parser.add_argument('--perturb_features', required=False, action='append', nargs='*', default=[])
-parser.add_argument('--perturb_ascending', type=int, required=False, choices=[0,1])
+parser.add_argument('--perturb_ascending', type=int, required=False, choices=[0,1], default=0)
 parser.add_argument('--perturb_p2n', type=int, required=False, choices=[0,1])
+parser.add_argument('--perturb_error_prob', type=float, required=False)
 parser.add_argument('--save_anomaly_scores', type=str, required=False, help='Saves the anomaly scores from the first iteration')
 parser.add_argument('--active_learning', action='store_true', required=False, help='Uses active learning')
 parser.add_argument('--active_learning_initial_label_name', type=str, required=False, help='Strategy to initially label samples', choices=active_learning_initial_labeling_strategies.keys())
@@ -179,7 +181,7 @@ save_anomaly_scores = args.save_anomaly_scores
 path_to_save_model = args.path_to_save_model
 path_to_save_test_idx = args.path_to_save_test_idx
 perturb_seed = args.perturb_seed
-num_perturb_iterations = args.num_perturb_iterations
+#num_perturb_iterations = args.num_perturb_iterations
 perturb_count=args.perturb_count
 perturb_strategy_name = args.perturb_strategy_name
 if perturb_strategy_name in feature_perturb_strategies  and ((args.perturb_feature is None and args.perturb_features is None) or args.perturb_p2n is None or args.perturb_ascending is None):
@@ -197,6 +199,7 @@ elif perturb_strategy_name in feature_perturb_strategies  :
     perturb_ascending = args.perturb_ascending
     perturb_pos_to_neg = args.perturb_p2n
     perturb_strategy = partial(perturb_strategies[perturb_strategy_name], feature=perturb_features, ascending=bool(perturb_ascending), pos_to_neg=bool(perturb_pos_to_neg))
+    perturb_error_prob = args.perturb_error_prob
 else:
     perturb_strategy = perturb_strategies[perturb_strategy_name] if perturb_strategy_name is not None else None
     
@@ -322,122 +325,126 @@ for sub_features in feature_sets:
     aggregated_labeling_cost = 0
     if not gnn:
         X_train_full, X_test_full, y_train, y_test = data_df.loc[X_train_idxes], data_df.loc[X_test_idxes], labels_df[X_train_idxes], labels_df[X_test_idxes]
-    for i in range(num_perturb_iterations):
-        ## Perturb
-        if perturb_strategy is not None:
-            perturbed_y_train = perturb_strategy(X_train=X_train_full, y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state)
+    ## Perturb
+    if perturb_strategy is not None:
+        perturbed_y_train = perturb_strategy(X_train=X_train_full, y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state, perturb_error_prob=perturb_error_prob)
+    else:
+        perturbed_y_train = y_train.copy()
+    if active_learning:
+        # Initial data labeling
+        y_revealed = active_learning_initial_label_strategy(y_train, data_df=X_train_full, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
+        # sampling strategy
+        qs_random_state = np.random.RandomState()
+        qs_random_state.set_state(train_test_random_state.get_state())
+        qs = active_learning_sampling_strategy(random_state=qs_random_state)
+        # training 
+        clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
+        X_train = turn_to_ndarray(X_train_full[sub_features])
+        X_test = turn_to_ndarray(X_test_full[sub_features])
+        # candidates is node locations in the X_train_full array NOT their node_id or even their renamed node_id (i.e. index)
+        candidates = set(list(range(y_revealed.shape[0])))
+        def reached_total_cycles(t, candidates):
+            return t >= active_learning_cycles
+        def candidates_is_empty(t, candidates):
+            return len(candidates) == 0
+        if active_learning_cycles == -1:
+            termination_condition=candidates_is_empty
         else:
-            perturbed_y_train = y_train.copy()
-        if active_learning:
-            # Initial data labeling
-            y_revealed = active_learning_initial_label_strategy(y_train, data_df=X_train_full, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
-            # sampling strategy
-            qs_random_state = np.random.RandomState()
-            qs_random_state.set_state(train_test_random_state.get_state())
-            qs = active_learning_sampling_strategy(random_state=qs_random_state)
-            # training 
-            clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
-            X_train = turn_to_ndarray(X_train_full[sub_features])
-            X_test = turn_to_ndarray(X_test_full[sub_features])
-            # candidates is node locations in the X_train_full array NOT their node_id or even their renamed node_id (i.e. index)
-            candidates = set(list(range(y_revealed.shape[0])))
-            def reached_total_cycles(t, candidates):
-                return t >= active_learning_cycles
-            def candidates_is_empty(t, candidates):
-                return len(candidates) == 0
-            if active_learning_cycles == -1:
-                termination_condition=candidates_is_empty
+            termination_condition = reached_total_cycles
+        t = 0
+        cu_oracle_total_errors, cu_oracle_zero_to_one_errors, cu_oracle_one_to_zero_errors = 0, 0, 0
+        while not termination_condition(t, candidates):
+            s = time()
+            cand_list = list(candidates)
+            if active_learning_cost_feature is not None:
+                cost = X_train_full[active_learning_cost_feature]
+                vec_func = np.vectorize(active_learning_cost_func)
+                applied_cost = vec_func(cost)
             else:
-                termination_condition = reached_total_cycles
-            t = 0
-            cu_oracle_total_errors, cu_oracle_zero_to_one_errors, cu_oracle_one_to_zero_errors = 0, 0, 0
-            while not termination_condition(t, candidates):
-                s = time()
-                cand_list = list(candidates)
-                if active_learning_cost_feature is not None:
-                    cost = X_train_full[active_learning_cost_feature]
-                    vec_func = np.vectorize(active_learning_cost_func)
-                    applied_cost = vec_func(cost)
-                else:
-                    cost = None
-                    applied_cost = None
-                query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us, utility_weight=applied_cost)
-                if active_learning_cost_feature is not None:
-                    labeling_cost = X_train_full.iloc[query_idx][active_learning_cost_feature].sum()
-                    aggregated_labeling_cost += labeling_cost
-                else:
-                    labeling_cost = None
+                cost = None
+                applied_cost = None
+            query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us, utility_weight=applied_cost)
+            if active_learning_cost_feature is not None:
+                labeling_cost = X_train_full.iloc[query_idx][active_learning_cost_feature].sum()
+                aggregated_labeling_cost += labeling_cost
+            else:
+                labeling_cost = None
 
-                y_changed, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, node_id_col_label=node_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min)
-                y_revealed[query_idx] = y_changed
-                cu_oracle_total_errors+=oracle_total_errors
-                cu_oracle_zero_to_one_errors+=oracle_zero_to_one_errors
-                cu_oracle_one_to_zero_errors+=oracle_one_to_zero_errors
-                if not active_learning_repeat_samples:
-                    candidates -= set(query_idx)
-                if active_learning_partial_fit :
-                    clf.partial_fit(X_train, y_revealed)
-                else:
-                    clf.fit(X_train, y_revealed)
-                # log
-                if log is not None and t%log_freq == 0:
-                    y_prob = y_score = clf.predict_proba(X_test)[:, 1]
-                    y_pred = clf.predict(X_test)
-                    interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
-                    interm_stats = {key: float(val) for key, val in interm_stats.items()}
-                    e = time()
-                    log_output = interm_stats | vars(args)
-                    log_output['perturb_iter'] = i
-                    log_output['cycle'] = t
-                    log_output['labeling_cost'] = labeling_cost
-                    log_output['aggregated_labeling_cost'] = aggregated_labeling_cost 
-                    log_output['time_per_cycle'] = e-s
-                    log_output['oracle_zero_to_one_errors'] = int(oracle_zero_to_one_errors)
-                    log_output['oracle_one_to_zero_errors'] = int(oracle_one_to_zero_errors)
-                    log_output['oracle_total_errors'] = int(oracle_total_errors)
-                    log_output['cu_oracle_zero_to_one_errors'] = int(cu_oracle_zero_to_one_errors)
-                    log_output['cu_oracle_one_to_zero_errors'] = int(cu_oracle_one_to_zero_errors)
-                    log_output['cu_oracle_total_errors'] = int(cu_oracle_total_errors)
-                    log_output['queried_node_ids'] = queried_node_ids.to_list()
-                    log_output['queried_node_probs'] = [float(s) for s in queried_node_probs]
-                    log_output['selected_node_idx'] = selected_node_idx
- 
-                    with open(log, 'a') as fout:
-                        fout.write(json.dumps(log_output)+'\n')
-                t+=1
+            y_changed, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, node_id_col_label=node_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min)
+            y_revealed[query_idx] = y_changed
+            cu_oracle_total_errors+=oracle_total_errors
+            cu_oracle_zero_to_one_errors+=oracle_zero_to_one_errors
+            cu_oracle_one_to_zero_errors+=oracle_one_to_zero_errors
+            if not active_learning_repeat_samples:
+                candidates -= set(query_idx)
+            if active_learning_partial_fit :
+                clf.partial_fit(X_train, y_revealed)
+            else:
+                clf.fit(X_train, y_revealed)
+            # log
+            if log is not None and t%log_freq == 0:
+                y_prob = y_score = clf.predict_proba(X_test)[:, 1]
+                y_pred = clf.predict(X_test)
+                interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
+                interm_stats = {key: float(val) for key, val in interm_stats.items()}
+                e = time()
+                log_output = interm_stats | vars(args)
+                log_output['cycle'] = t
+                log_output['labeling_cost'] = labeling_cost
+                log_output['aggregated_labeling_cost'] = aggregated_labeling_cost 
+                log_output['time_per_cycle'] = e-s
+                log_output['oracle_zero_to_one_errors'] = int(oracle_zero_to_one_errors)
+                log_output['oracle_one_to_zero_errors'] = int(oracle_one_to_zero_errors)
+                log_output['oracle_total_errors'] = int(oracle_total_errors)
+                log_output['cu_oracle_zero_to_one_errors'] = int(cu_oracle_zero_to_one_errors)
+                log_output['cu_oracle_one_to_zero_errors'] = int(cu_oracle_one_to_zero_errors)
+                log_output['cu_oracle_total_errors'] = int(cu_oracle_total_errors)
+                log_output['queried_node_ids'] = queried_node_ids.to_list()
+                log_output['queried_node_probs'] = [float(s) for s in queried_node_probs]
+                log_output['selected_node_idx'] = selected_node_idx
 
-            y_prob = y_score = clf.predict_proba(X_test)[:, 1]
-            y_pred = clf.predict(X_test)
-            if path_to_save_model is not None:
-                with open(path_to_save_model, 'wb') as fout:
-                    pickle.dump(clf.estimator_, fout)
-        elif gnn:
-            detector = method(gpu=0, verbose=0)
-            detector.fit(data)
-            pred, score, prob = detector.predict(
-                    data,
-                    return_pred=True,
-                    return_prob=True,
-                    return_score=True)
+                with open(log, 'a') as fout:
+                    fout.write(json.dumps(log_output)+'\n')
+            t+=1
 
-            y_true = y_test
-            y_score = score[X_test_idxes]
-            y_pred = pred[X_test_idxes]
-            y_prob = prob[X_test_idxes]
-            if first_iteration:
-                first_iteration = False
-                if save_anomaly_scores is not None:
-                    id_to_vertex_map = {v: k for k, v in vertex_to_id_map.items()}
-                    anomaly_score_df = pd.DataFrame([(id_to_vertex_map[i], a_score.item()) for i, a_score in enumerate(score)], columns=[node_id_col_label, 'anomaly_scores'])
-                    anomaly_score_df.to_csv(save_anomaly_scores, index=False)
-                    
-        else:
-            y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols)
-        """
-        Evaluation: this function will determine how close anomalies are to the top of the ranking.
-        A score of 1 means your model puts all the anomalies at the top.
-        """
-        stats.append(evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob))
+        y_prob = y_score = clf.predict_proba(X_test)[:, 1]
+        y_pred = clf.predict(X_test)
+        if path_to_save_model is not None:
+            with open(path_to_save_model, 'wb') as fout:
+                pickle.dump(clf.estimator_, fout)
+    elif gnn:
+        detector = method(gpu=0, verbose=0)
+        detector.fit(data)
+        pred, score, prob = detector.predict(
+                data,
+                return_pred=True,
+                return_prob=True,
+                return_score=True)
+
+        y_true = y_test
+        y_score = score[X_test_idxes]
+        y_pred = pred[X_test_idxes]
+        y_prob = prob[X_test_idxes]
+        if first_iteration:
+            first_iteration = False
+            if save_anomaly_scores is not None:
+                id_to_vertex_map = {v: k for k, v in vertex_to_id_map.items()}
+                anomaly_score_df = pd.DataFrame([(id_to_vertex_map[i], a_score.item()) for i, a_score in enumerate(score)], columns=[node_id_col_label, 'anomaly_scores'])
+                anomaly_score_df.to_csv(save_anomaly_scores, index=False)
+                
+    else:
+        y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols)
+        if log is not None:
+            interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
+            interm_stats = {key: float(val) for key, val in interm_stats.items()}
+            e = time()
+            log_output = interm_stats | vars(args)
+            with open(log, 'a') as fout:
+                fout.write(json.dumps(log_output)+'\n')
+    """
+    Evaluation: this function will determine how close anomalies are to the top of the ranking.
+    A score of 1 means your model puts all the anomalies at the top.
+    """
     #stats_summary = {
     #    key: {
     #        'mean': float(np.mean([d[key] for d in stats])),
