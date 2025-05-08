@@ -193,7 +193,7 @@ def random_perturb_set(X_train, y_train, perturb_count, random_state, feature, p
     print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
     return y_train
 def feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, **kwargs):
-    # sets all the 1s in the first 'k' samples as sorted by 'feature' to be 1
+    # sets all the true 1s/0s in the first 'k' samples as sorted by 'feature' to be 1/0
     if perturb_count <0:
         raise ValueError("Can't perturb 0 values")
     y_train = turn_to_ndarray(y_train).copy()
@@ -253,7 +253,7 @@ def feature_perturb_set(X_train, y_train, perturb_count, random_state, feature, 
         print(f"y_train={dest} sample {feature_col[set_dest][:3]}, y_train={orig} sample  {feature_col[set_orig][:3]}")
     print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)")
     return y_train
-def feature_perturb_set_with_error(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, **kwargs):
+def perturb_set_correctly_with_error(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, **kwargs):
     # sets 'k' elements to 0/1 (pos_to_neg/!pos_to_neg) in the y_train array by sorting them rows based on feature
     if perturb_count <0:
         raise ValueError("Can't perturb 0 values")
@@ -265,8 +265,34 @@ def feature_perturb_set_with_error(X_train, y_train, perturb_count, random_state
     uniform_error_prob = kwargs['perturb_error_prob']
     print(f"Perturb_count: {perturb_count}")
     if perturb_count > y_train.shape[0]:
-        print(f"Setting all y_train to {dest}")
-        y_train[:] = dest
+        print(f"All the labels stay correct {dest}")
+    elif perturb_count == 0:
+        print("Not perturbing")
+    elif perturb_count > 0:
+        # These will be set to 'dest' correctly
+        true_dest_idxes = np.argwhere(y_train == dest)
+        # The true dest samples which will be set to dest correctly
+        set_dest = np.random.choice(true_dest_idxes.reshape(-1), size=(min(perturb_count, true_dest_idxes.shape[0])), replace=False)[:]
+        uniform_sample = np.random.uniform(size=(set_dest.shape[0]))
+        choices = (uniform_sample<uniform_error_prob).astype(int).squeeze()
+        set_dest = set_dest[~(choices == 1)]
+        y_train[:] = orig
+        y_train[set_dest] = dest
+    print(f"0s: {(y_train == 0).sum()} ({(y_train == 0).mean()*100:.1f}%), 1s: {(y_train == 1).sum()} ({(y_train == 1).mean()*100:.1f}%)", flush=True)
+    return y_train
+def feature_perturb_set_correctly_with_error(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, **kwargs):
+    # sets 'k' elements to 0/1 (pos_to_neg/!pos_to_neg) in the y_train array by sorting them rows based on feature
+    if perturb_count <0:
+        raise ValueError("Can't perturb 0 values")
+    y_train = turn_to_ndarray(y_train).copy()
+    orig = 1 if pos_to_neg else 0
+    dest = 0 if pos_to_neg else 1
+    if 'perturb_error_prob' not in kwargs or kwargs['perturb_error_prob'] is None:
+        raise ValueError("Please set error prob for feature_perturb_set_with_error")
+    uniform_error_prob = kwargs['perturb_error_prob']
+    print(f"Perturb_count: {perturb_count}")
+    if perturb_count > y_train.shape[0]:
+        print(f"All the labels stay correct {dest}")
     elif perturb_count == 0:
         print("Not perturbing")
     elif perturb_count > 0:
@@ -278,7 +304,11 @@ def feature_perturb_set_with_error(X_train, y_train, perturb_count, random_state
         if not ascending:
             sorted_indices = np.flip(sorted_indices)
         # These will be set to 'dest' correctly
-        set_dest = sorted_indices[:min(perturb_count, sorted_indices.shape[0])]
+        true_dest_idxes = np.argwhere(y_train == dest)
+        # feature_col value of the true dest
+        true_dest_sorted_indices = sorted_indices[np.isin(sorted_indices, true_dest_idxes)]
+        # The true dest samples which will be set to dest correctly
+        set_dest = true_dest_sorted_indices[:min(perturb_count, true_dest_sorted_indices.shape[0])]
         uniform_sample = np.random.uniform(size=(set_dest.shape[0]))
         choices = (uniform_sample<uniform_error_prob).astype(int).squeeze()
         set_dest = set_dest[~(choices == 1)]
@@ -807,7 +837,7 @@ if __name__ == '__main__':
     #print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
     #query_idx = np.array([0,3,1,6,8])
     #print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
-    feature_perturb_set_with_error(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, perturb_error_prob=0.3)
+    perturb_set_correctly_with_error(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, perturb_error_prob=0.3)
     #random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #total_ones = np.sum(y)
     #for i in list(np.random.randint(low=5, high=70 + 1, size=10))+[0]:

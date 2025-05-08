@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_with_error
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error
 
 import argparse
 
@@ -37,7 +37,8 @@ perturb_strategies = {
         'multi_feature_std_sum': multi_feature_std_perturb_flip,
         'multi_feature_std_sum_square': multi_feature_std_sum_squares_perturb_flip,
         'feature_set': feature_perturb_set,
-        'feature_set_uniform_error': feature_perturb_set_with_error,
+        'feature_set_correct_uniform_error': feature_perturb_set_correctly_with_error,
+        'set_correct_uniform_error':perturb_set_correctly_with_error,
         'random_set': random_perturb_set,
         'feature_set_correct':feature_perturb_set_correctly,
         }
@@ -56,7 +57,7 @@ active_learning_sampling_strategies = {
         'random_sampling': RandomSampler
         }
 
-feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct', 'multi_feature_norm_sum', 'multi_feature_norm_sum_square', 'multi_feature_std_sum', 'multi_feature_std_sum_square', 'feature_set_uniform_error']
+feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct', 'multi_feature_norm_sum', 'multi_feature_norm_sum_square', 'multi_feature_std_sum', 'multi_feature_std_sum_square', 'feature_set_correct_uniform_error', 'set_correct_uniform_error']
 
 active_learning_oracle_strategies = {
         'perfect': active_learning_oracle_perfect,
