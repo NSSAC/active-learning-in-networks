@@ -747,6 +747,79 @@ class PersistentErrorProbArray:
           self.error_prob_array = error_prob_array
 persistent_error_prob_array = None
 
+assigned_labels = None
+in_neighbors = None
+out_neighbors = None
+id_to_vertex_map = None
+UNNASSIGNED_LABEL = -1
+def active_learning_oracle_bias(y_true, query_idx,node_id_col_label, full_features, **kwargs):
+    relationships = kwargs['relationships']
+    source_col_label = kwargs['source_col_label']
+    target_col_label = kwargs['target_col_label']
+    vertex_to_id_map = kwargs['vertex_to_id_map']
+    error_prob_map = kwargs['active_learning_oracle_error_prob_map']
+    error_prob_alpha = kwargs['active_learning_oracle_error_prob_alpha']
+    depth = kwargs['active_learning_oracle_error_prob_depth']
+    error_prob_max = kwargs['active_learning_oracle_error_prob_func_max']
+
+    global assigned_labels 
+    global in_neighbors 
+    global out_neighbors 
+    global id_to_vertex_map
+    # setup
+    if assigned_labels is None:
+        id_to_vertex_map = {id: vertex for vertex, id in vertex_to_id_map.items()}
+        assigned_labels = {node_id: UNNASSIGNED_LABEL for node_id in vertex_to_id_map.keys()}
+        graph_df = relationships.groupby([source_col_label]).agg({
+                    target_col_label: lambda x: list(set([id_to_vertex_map[i] for i in x]))}
+                 ).reset_index()
+        graph_df[source_col_label] = graph_df[source_col_label].map(id_to_vertex_map)
+        inv_graph_df = relationships.groupby([target_col_label]).agg({
+                    source_col_label: lambda x: list(set([id_to_vertex_map[i] for i in x]))}
+                 ).reset_index()
+        inv_graph_df[target_col_label] = inv_graph_df[target_col_label].map(id_to_vertex_map)
+        out_neighbors= {source: neighbors for source, neighbors in zip(graph_df[source_col_label], graph_df[target_col_label])}
+        in_neighbors  = {source: neighbors for source, neighbors in zip(inv_graph_df[target_col_label], inv_graph_df[source_col_label])}
+        #for source in graph_df[source_col_label]: 
+        #    for target in graph_df[graph_df[source_col_label] == source].iloc[0][target_col_label]: 
+        #        assert(relationships[(relationships[source_col_label] == vertex_to_id_map[source]) & (relationships[target_col_label] == vertex_to_id_map[target])].shape[0] == 1) 
+        #for source in inv_graph_df[target_col_label]: 
+        #    for target in inv_graph_df[inv_graph_df[target_col_label] == source].iloc[0][source_col_label]: 
+        #        assert(relationships[(relationships[target_col_label] == vertex_to_id_map[source]) & (relationships[source_col_label] == vertex_to_id_map[target])].shape[0] == 1) 
+    node_ids = full_features.iloc[query_idx][node_id_col_label]
+    true_labels = y_true[query_idx]
+    true_label_col = 'true_labels'
+    count = pd.DataFrame({node_id_col_label:node_ids, true_label_col:true_labels})
+    def count_labels(node_id, assigned_labels, in_neighbors, out_neighbors, d, visited=set()):
+        if node_id in visited:
+            return 0, 0
+        visited.add(node_id)
+        m0= int(assigned_labels[node_id] == 0)
+        m1= int(assigned_labels[node_id] == 1)
+        if d != 0:
+            for neighbor_set in [in_neighbors, out_neighbors]:
+                if node_id in neighbor_set.keys():
+                    for neighbor in neighbor_set[node_id]:
+                            nm0, nm1 = count_labels(node_id=neighbor, assigned_labels=assigned_labels, in_neighbors=in_neighbors, out_neighbors=out_neighbors, d=d-1, visited=visited)
+                            m0+=nm0
+                            m1+=nm1
+        return m0, m1
+
+
+         
+    count['counts'] = count.apply(lambda x: count_labels(node_id=x[node_id_col_label], assigned_labels=assigned_labels, in_neighbors=in_neighbors, out_neighbors=out_neighbors, d=depth), axis=1) 
+    count['alpha(m1-m0)'] = count['counts'].apply(lambda x: error_prob_alpha*(x[1]-x[0]))
+    count['error_prob'] = count.apply(lambda x: min(error_prob_max, error_prob_map[x[true_label_col]]+ (-1)**(x[true_label_col])*x['alpha(m1-m0)']) ,axis=1)
+    
+    uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
+    choices = (uniform_sample<count['error_prob'].to_numpy().reshape(-1, 1)).astype(int).squeeze()
+    zero_to_one_errors, one_to_zero_errors = count_edits(choices, y_true[query_idx])
+    y_revealed = (choices-y_true[query_idx])**2
+    for i, q in enumerate(query_idx):
+        assigned_labels[id_to_vertex_map[q]] = y_revealed[i]
+    return y_revealed, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[node_id_col_label].iloc[query_idx], count['error_prob'].to_numpy().reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
+
+
 def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx,node_id_col_label, full_features, **kwargs):
      error_prob_func = error_prob_feature_functional_map[kwargs['active_learning_oracle_error_prob_func']]
      error_prob_scaler = kwargs['active_learning_oracle_error_prob_func_scaler']
@@ -811,22 +884,71 @@ def active_learning_full_missing_value(y_true, **kwargs):
     y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)
     return y
 if __name__ == '__main__':
+    import networkx as nx
     print("sss")
     rows  = 100
     X_train = np.random.randint(0,10, size=(rows, 3))
     X_train = pd.DataFrame(X_train, columns=['one', 'two', 'three'], index=range(100,100+rows))
+    node_id_col_label='index'
     X_train.loc[100, 'one'] = 1
     X_train.loc[100, 'two'] = 0
     X_train.loc[100, 'three'] = 1
+    X_train = X_train.reset_index()
     y_train = np.random.randint(0, 2, size=rows)
     perturb_count=10
     feature='two'
     random_state = np.random.RandomState(10)
+    G = nx.generators.random_graphs.fast_gnp_random_graph(rows, 0.3,directed=True)
+    source_col_label = 'source'
+    target_col_label = 'dest'
+    relationships = nx.to_pandas_edgelist(G, source=source_col_label, target=target_col_label)
+    query_idx = np.array([0,2,4,6,8])
+    vertex_to_id_map = {vertex: id for vertex, id in zip(range(100, 100+rows), range(rows))}
+    active_learning_oracle_error_prob_map = {0: 0.2, 1: 0.3}
+    y_revealed = np.array([0]*rows)
+    #y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    #y_revealed[query_idx] = y_changed
+    #query_idx = np.array(range(10, 15))
+    #y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    #y_revealed[query_idx] = y_changed
+    #query_idx = np.array(range(20, 25))
+    #y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    #y_revealed[query_idx] = y_changed
+    #query_idx = np.array(range(30, 35))
+    #y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    #y_revealed[query_idx] = y_changed
+    rows = 7
+    relationships = pd.DataFrame([[0, 1],
+                                  [1,0],
+                                  [0,2],
+                                  [1,3],
+                                  [3,5],
+                                  [4,2],
+                                  [5,4],
+                                  [6,5]
+                                  ], columns=[source_col_label, target_col_label])
+    X_train = np.random.randint(0,10, size=(rows, 3))
+    X_train = pd.DataFrame(X_train, columns=['one', 'two', 'three'], index=range(100,100+rows))
+    X_train = X_train.reset_index()
+    query_idx = np.array([0])
+    y_train = np.random.randint(0, 2, size=rows)
+    y_revealed = np.array([0]*rows)
+    vertex_to_id_map = {vertex: id for vertex, id in zip(range(100, 100+rows), range(rows))}
+    active_learning_oracle_error_prob_map = {0: 0.2, 1: 0.3}
+    y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    y_revealed[query_idx] = y_changed
+    query_idx = np.array([1])
+    y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    y_revealed[query_idx] = y_changed
+    query_idx = np.array([2])
+    y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    y_revealed[query_idx] = y_changed
+    y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    y_revealed[query_idx] = y_changed
     #feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #features=['one', 'two']
     #multi_feature_perturb_flip(X_train, y_train, perturb_count, random_state, features, pos_to_neg=True, ascending=True)
-    query_idx = np.array([0,2,4,6,8])
     #active_learning_oracle_error_prob_map = {'min':0.4, 5: 0.1, 7: 0.0}
     #active_learning_oracle_error_feature = 'two'
     #print(active_learning_oracle_nonuniform_feature_bins(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train))
@@ -837,7 +959,7 @@ if __name__ == '__main__':
     #print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
     #query_idx = np.array([0,3,1,6,8])
     #print(active_learning_oracle_nonuniform_feature_functional(y_train, query_idx, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature  =active_learning_oracle_error_feature, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0))
-    perturb_set_correctly_with_error(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, perturb_error_prob=0.3)
+    #perturb_set_correctly_with_error(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, perturb_error_prob=0.3)
     #random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #total_ones = np.sum(y)
     #for i in list(np.random.randint(low=5, high=70 + 1, size=10))+[0]:

@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias
 
 import argparse
 
@@ -64,7 +64,8 @@ active_learning_oracle_strategies = {
         'uniform': active_learning_oracle_uniform,
         'nonuniform_label': active_learning_oracle_nonuniform_label,
         'nonuniform_feature': active_learning_oracle_nonuniform_feature_bins,
-        'nonuniform_feature_functional': active_learning_oracle_nonuniform_feature_functional
+        'nonuniform_feature_functional': active_learning_oracle_nonuniform_feature_functional,
+        'nonuniform_bias':active_learning_oracle_bias,
         }
 active_learning_cost_func_types = {
         'nop': lambda x: 1,
@@ -139,6 +140,8 @@ parser.add_argument('--active_learning_cost_func_type', type=str, choices=active
 parser.add_argument('--active_learning_oracle_strategy', type=str, choices=active_learning_oracle_strategies.keys(), required=False, default='perfect')
 parser.add_argument('--active_learning_oracle_error_prob', type=float, required=False, default=0.0)
 parser.add_argument('--active_learning_oracle_error_prob_map', nargs='+', required=False)
+parser.add_argument('--active_learning_oracle_error_prob_alpha', type=float, required=False)
+parser.add_argument('--active_learning_oracle_error_prob_depth', type=int, required=False)
 parser.add_argument('--active_learning_oracle_error_prob_feature', type=str, required=False)
 parser.add_argument('--active_learning_oracle_error_prob_func', choices=error_prob_feature_functional_map.keys(), type=str, required=False)
 parser.add_argument('--active_learning_oracle_error_prob_func_constant', type=float, required=False, default=0)
@@ -223,6 +226,8 @@ if active_learning:
     active_learning_oracle_strategy = active_learning_oracle_strategies[args.active_learning_oracle_strategy]
     active_learning_oracle_error_prob_map = args.active_learning_oracle_error_prob_map
     active_learning_oracle_error_prob_feature = args.active_learning_oracle_error_prob_feature
+    active_learning_oracle_error_prob_alpha = args.active_learning_oracle_error_prob_alpha
+    active_learning_oracle_error_prob_depth = args.active_learning_oracle_error_prob_depth
     if active_learning_oracle_error_prob_map is not None:
         active_learning_oracle_error_prob_map = process_mapping(active_learning_oracle_error_prob_map)
     active_learning_oracle_error_prob = args.active_learning_oracle_error_prob
@@ -371,7 +376,7 @@ for sub_features in feature_sets:
             else:
                 labeling_cost = None
 
-            y_changed, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, node_id_col_label=node_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min)
+            y_changed, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, node_id_col_label=node_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min, active_learning_oracle_error_prob_alpha=active_learning_oracle_error_prob_alpha, active_learning_oracle_error_prob_depth=active_learning_oracle_error_prob_depth, source_col_label=source_col_label, target_col_label=target_col_label, relationships=relationships, vertex_to_id_map=vertex_to_id_map)
             y_revealed[query_idx] = y_changed
             cu_oracle_total_errors+=oracle_total_errors
             cu_oracle_zero_to_one_errors+=oracle_zero_to_one_errors
