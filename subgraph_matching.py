@@ -210,7 +210,7 @@ def get_subgraph_matching_count_evoke(node, graph_path, query_graph_path, num_wo
   "4": {
     "3-star": 11,
     "3-path": 12,
-    "Tailed triangle": 13,
+    "Tailed-triangle": 13,
     "4-cycle": 14,
     "Diamond": 15,
     "4-clique": 16

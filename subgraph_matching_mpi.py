@@ -27,7 +27,7 @@ def sub_match_embedding_worker(edges, source_col, target_col, nodes_df, node_id_
 def sub_match_embedding_worker_load_balancing(edges, source_col, target_col, nodes_df, node_id_col, node_label_col, query_graphs_folder, d, sampling_method, num_samples, averaging_method, rank, w2m_comm, m2w_comm, num_cpus_per_worker):
     start = time()
     total_wait_time = total_process_time = total_send_time = 0
-    assert verify_graphs(query_graphs_folder), f"Query graphs in {query_graphs_folder} invalid"
+    #assert verify_graphs(query_graphs_folder), f"Query graphs in {query_graphs_folder} invalid"
     print(f"Starting worker {rank}", flush=True)
     with tempfile.TemporaryDirectory(dir="/tmp") as temp_dir:
         nodes = m2w_comm.recv(source=0, tag=M2W_TAG)

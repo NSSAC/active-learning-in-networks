@@ -16,7 +16,7 @@ parser.add_argument('--target_col_label', help='column name of the source node o
 parser.add_argument('--node_id_col_label', help='column name of the node ID in the produced table', required=False, default='node_id')
 parser.add_argument('--sample_size', help='ego network sample size', default=32, type=int)
 parser.add_argument('--depth', help='Depth of ego network search', default=2, type=int)
-parser.add_argument('--query_graphs_folder', help='Folder containing query graphs', required=True, type=str)
+parser.add_argument('--query_graphs_folder', help='Folder containing query graphs', required=False)
 
 args = parser.parse_args()
 
@@ -49,7 +49,9 @@ if rank == 0:
         m2w_comm=m2w_comm,
         w2m_comm=w2m_comm,
         )
+
     df = pd.DataFrame.from_dict(results, orient='index').reset_index().rename(columns={'index': 'node_id'})
+    df = df.rename(columns={col: f"{col}_d{depth}_s{sample_size}" for col in [c for c in df.columns if c != 'node_id']})
     df.to_csv(output+'.csv', index=False)
 else:
     sub_match_embedding_worker_load_balancing(
