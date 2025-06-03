@@ -93,7 +93,6 @@ methods = {
         }
 gnn_methods = ['CoLA', 'GAE', 'GAE_s']
 
-LABEL_COL='label'
 parser = argparse.ArgumentParser(description='Description of your program')
 parser.add_argument('--edges_file', help='Path to the edge list', required=True)
 parser.add_argument('--source_col_label', help='column name of the source node of an edge', required=False, default='source_id')
@@ -103,7 +102,8 @@ parser.add_argument('--features_files', nargs='+', help='File containig the cent
 parser.add_argument('--numeric_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--std_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--categorical_feature_columns', required=False, action='append', nargs='*', default=[])
-parser.add_argument('--blacklist_file', help='file containing the blacklisted nodes', required=True)
+parser.add_argument('--blacklist_file', help='file containing the blacklisted nodes', required=False)
+parser.add_argument('--input_label_col', help='Column containing the labels (1 is anomalous)', required=False)
 parser.add_argument('--powerset_features', action='store_true')
 parser.add_argument('--individual_features', action='store_true')
 parser.add_argument('--ignore_missing_features', action='store_true')
@@ -167,6 +167,7 @@ target_col_label = args.target_col_label
 node_id_col_label = args.node_id_col_label 
 features_files = args.features_files
 blacklist_file = args.blacklist_file
+input_label_col = args.input_label_col
 output = args.output
 log = args.log
 log_freq = args.log_freq
@@ -275,9 +276,15 @@ if categorical_feature_columns is not None:
         data_df, ohe_columns = change_to_ohe(data_df, cat_feat)
         ohe_feature_columns.append((cat_feat, ohe_columns))
 # Add anomaly labels
-blacklist_csv = pd.read_csv(blacklist_file)
-blacklist_nodes_set = set(blacklist_csv[node_id_col_label].to_numpy().tolist())
-data_df[LABEL_COL] = data_df[node_id_col_label].apply(lambda x: x in blacklist_nodes_set).astype(int)
+if blacklist_file is not None and input_label_col is not None:
+    raise ValueError("Either pass a blacklist file or a column with the labels, not both")
+if blacklist_file is not None:
+    LABEL_COL='label'
+    blacklist_csv = pd.read_csv(blacklist_file)
+    blacklist_nodes_set = set(blacklist_csv[node_id_col_label].to_numpy().tolist())
+    data_df[LABEL_COL] = data_df[node_id_col_label].apply(lambda x: x in blacklist_nodes_set).astype(int)
+elif input_label_col is not None:
+    LABEL_COL=input_label_col
 value_counts = data_df[LABEL_COL].value_counts()
 print("Distribution of anomalies:")
 print(f"Non-anomaly (0): {value_counts[0]:,d} ({value_counts[0]/len(data_df):.3%})")
@@ -358,7 +365,7 @@ for sub_features in feature_sets:
         else:
             termination_condition = reached_total_cycles
         t = 0
-        cu_oracle_total_errors, cu_oracle_zero_to_one_errors, cu_oracle_one_to_zero_errors = 0, 0, 0
+        cu_oracle_total_errors, cu_oracle_zero_to_one_errors, cu_oracle_one_to_zero_errors, cu_oracle_zero_queries, cu_oracle_one_queries = 0, 0, 0, 0, 0
         while not termination_condition(t, candidates):
             s = time()
             cand_list = list(candidates)
@@ -376,11 +383,13 @@ for sub_features in feature_sets:
             else:
                 labeling_cost = None
 
-            y_changed, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, node_id_col_label=node_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min, active_learning_oracle_error_prob_alpha=active_learning_oracle_error_prob_alpha, active_learning_oracle_error_prob_depth=active_learning_oracle_error_prob_depth, source_col_label=source_col_label, target_col_label=target_col_label, relationships=relationships, vertex_to_id_map=vertex_to_id_map)
+            y_changed, oracle_zero_queries, oracle_one_queries, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, node_id_col_label=node_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min, active_learning_oracle_error_prob_alpha=active_learning_oracle_error_prob_alpha, active_learning_oracle_error_prob_depth=active_learning_oracle_error_prob_depth, source_col_label=source_col_label, target_col_label=target_col_label, relationships=relationships, vertex_to_id_map=vertex_to_id_map)
             y_revealed[query_idx] = y_changed
             cu_oracle_total_errors+=oracle_total_errors
             cu_oracle_zero_to_one_errors+=oracle_zero_to_one_errors
             cu_oracle_one_to_zero_errors+=oracle_one_to_zero_errors
+            cu_oracle_zero_queries += oracle_zero_queries
+            cu_oracle_one_queries += oracle_one_queries
             if not active_learning_repeat_samples:
                 candidates -= set(query_idx)
             if active_learning_partial_fit :
@@ -401,10 +410,14 @@ for sub_features in feature_sets:
                 log_output['time_per_cycle'] = e-s
                 log_output['oracle_zero_to_one_errors'] = int(oracle_zero_to_one_errors)
                 log_output['oracle_one_to_zero_errors'] = int(oracle_one_to_zero_errors)
+                log_output['oracle_zero_queries'] = int(oracle_zero_queries)
+                log_output['oracle_one_queries'] = int(oracle_one_queries)
                 log_output['oracle_total_errors'] = int(oracle_total_errors)
                 log_output['cu_oracle_zero_to_one_errors'] = int(cu_oracle_zero_to_one_errors)
                 log_output['cu_oracle_one_to_zero_errors'] = int(cu_oracle_one_to_zero_errors)
                 log_output['cu_oracle_total_errors'] = int(cu_oracle_total_errors)
+                log_output['cu_oracle_zero_queries'] = int(cu_oracle_zero_queries)
+                log_output['cu_oracle_one_queries'] = int(cu_oracle_one_queries)
                 log_output['queried_node_ids'] = queried_node_ids.to_list()
                 log_output['queried_node_probs'] = [float(s) for s in queried_node_probs]
                 log_output['selected_node_idx'] = selected_node_idx
