@@ -43,6 +43,59 @@ def RF(X_train, X_test, y_train, y_test, std_cols):
     y_prob = model.predict_proba(X_test)[:,1]
     return y_prob, y_pred
 
+def XGB_std(X_train, X_test, y_train, y_test, std_columns, **xgb_params):
+    """
+    XGBoost classifier with standardization preprocessing
+    
+    Parameters:
+    -----------
+    **xgb_params : dict
+        Any XGBClassifier parameters you want to control
+        Common ones include:
+        - n_estimators: number of boosting rounds (default 100)
+        - max_depth: maximum tree depth (default 6)
+        - learning_rate: step size shrinkage (default 0.3)
+        - subsample: fraction of samples per tree (default 1.0)
+        - colsample_bytree: fraction of features per tree (default 1.0)
+        - reg_alpha: L1 regularization (default 0)
+        - reg_lambda: L2 regularization (default 1)
+        - gamma: minimum split loss (default 0)
+        - min_child_weight: minimum sum of instance weight in child (default 1)
+        - objective: 'binary:logistic' for binary classification (default)
+        - eval_metric: 'logloss', 'auc', 'error' etc.
+        - tree_method: 'auto', 'exact', 'approx', 'hist', 'gpu_hist'
+        - gpu_id: GPU device id (if using GPU acceleration)
+        - random_state: for reproducibility
+    """
+    from xgboost import XGBClassifier
+    
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_columns)],
+        remainder='passthrough'
+    )
+    
+    # Set default parameters if not provided
+    default_params = {
+        'objective': 'binary:logistic',
+        'eval_metric': 'logloss',
+        'random_state': 42,
+        'n_estimators': 100
+    }
+    
+    # Merge defaults with user-provided parameters (user params take precedence)
+    final_params = {**default_params, **xgb_params}
+    
+    pipe = Pipeline([
+        ('preprocessor', column_transformer),
+        ('classifier', XGBClassifier(**final_params))
+    ])
+    
+    # Fit the pipeline
+    pipe.fit(X_train, np.ravel(y_train))
+    y_pred = pipe.predict(X_test)
+    y_prob = pipe.predict_proba(X_test)[:, 1]
+    
+    return y_prob, y_pred
 """
 RandomForest std
 """

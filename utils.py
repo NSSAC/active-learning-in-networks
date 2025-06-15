@@ -763,6 +763,11 @@ def active_learning_oracle_bias(y_true, query_idx,node_id_col_label, full_featur
     error_prob_alpha = kwargs['active_learning_oracle_error_prob_alpha']
     depth = kwargs['active_learning_oracle_error_prob_depth']
     error_prob_max = kwargs['active_learning_oracle_error_prob_func_max']
+    count_conditional = kwargs['active_learning_oracle_error_prob_func_count_conditional']
+    if count_conditional is None:
+        def nop(node_id): 
+            return True
+        count_conditional = nop
 
     global assigned_labels 
     global in_neighbors 
@@ -796,8 +801,10 @@ def active_learning_oracle_bias(y_true, query_idx,node_id_col_label, full_featur
         if node_id in visited:
             return 0, 0
         visited.add(node_id)
-        m0= int(assigned_labels[node_id] == 0)
-        m1= int(assigned_labels[node_id] == 1)
+        m0 = m1 = 0
+        if count_conditional(node_id=node_id):
+            m0= int(assigned_labels[node_id] == 0)
+            m1= int(assigned_labels[node_id] == 1)
         if d != 0:
             for neighbor_set in [in_neighbors, out_neighbors]:
                 if node_id in neighbor_set.keys():
@@ -937,15 +944,20 @@ if __name__ == '__main__':
     y_revealed = np.array([0]*rows)
     vertex_to_id_map = {vertex: id for vertex, id in zip(range(100, 100+rows), range(rows))}
     active_learning_oracle_error_prob_map = {0: 0.2, 1: 0.3}
-    y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    y_changed, _, _,_,_, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1, active_learning_oracle_error_prob_func_count_conditional=None)
     y_revealed[query_idx] = y_changed
     query_idx = np.array([1])
-    y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    y_changed, _, _, _,_,_, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1, active_learning_oracle_error_prob_func_count_conditional=None)
     y_revealed[query_idx] = y_changed
-    query_idx = np.array([2])
-    y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    query_idx = np.array([2, 3])
+    y_changed, _, _, _, _,_,_, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1, active_learning_oracle_error_prob_func_count_conditional=None)
     y_revealed[query_idx] = y_changed
-    y_changed, _, _, _, _, _, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1)
+    def skip_even_nodes(node_id):
+        if node_id%2 == 0:
+            return False
+        else:
+            return True
+    y_changed, _, _, _, _, _,_,_, _ = active_learning_oracle_bias(y_train, query_idx, active_learning_oracle_error_prob_feature  =None, full_features=X_train, active_learning_oracle_error_prob_func_scaler=10, active_learning_oracle_error_prob_func_constant=1, active_learning_oracle_error_prob_func='logarithmic_shifted', active_learning_oracle_error_prob_func_max=0.75, active_learning_oracle_error_prob_func_min=0, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, vertex_to_id_map=vertex_to_id_map, node_id_col_label='index', active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_depth=1,active_learning_oracle_error_prob_alpha=0.1, active_learning_oracle_error_prob_func_count_conditional=skip_even_nodes)
     y_revealed[query_idx] = y_changed
     #feature_perturb_flip(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)
     #feature_perturb_set_correctly(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True)

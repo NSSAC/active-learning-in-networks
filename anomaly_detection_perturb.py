@@ -15,12 +15,23 @@ from functools import partial
 
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
-from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std
+from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std, XGB_std
 from pygod.detector import CoLA, GAE
 
 from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias
 
 import argparse
+
+def filter_out_gt(node_id_to_value, node_id, value):
+    if node_id_to_value[node_id] <= value:
+        return True
+    else:
+        return False
+
+
+active_learning_oracle_error_prob_func_count_conditionals={
+        'filter_out_gt': filter_out_gt 
+        }
 
 active_learning_initial_labeling_strategies = {
         'active_learning_full_labeling': active_learning_full_labeling,
@@ -90,6 +101,7 @@ methods = {
         'CoLA': partial(CoLA),
         'GAE': partial(GAE),
         'GAE_s': partial(GAE, recon_s=True),
+        'XGB_std': XGB_std,
         }
 gnn_methods = ['CoLA', 'GAE', 'GAE_s']
 
@@ -141,6 +153,10 @@ parser.add_argument('--active_learning_oracle_strategy', type=str, choices=activ
 parser.add_argument('--active_learning_oracle_error_prob', type=float, required=False, default=0.0)
 parser.add_argument('--active_learning_oracle_error_prob_map', nargs='+', required=False)
 parser.add_argument('--active_learning_oracle_error_prob_alpha', type=float, required=False)
+parser.add_argument('--active_learning_oracle_error_prob_func_count_conditional', choices=active_learning_oracle_error_prob_func_count_conditionals.keys(), required=False)
+parser.add_argument('--active_learning_oracle_error_prob_func_count_conditional_column', type=str, required=False)
+parser.add_argument('--active_learning_oracle_error_prob_func_count_conditional_degree_limit', type=int, required=False)
+
 parser.add_argument('--active_learning_oracle_error_prob_depth', type=int, required=False)
 parser.add_argument('--active_learning_oracle_error_prob_feature', type=str, required=False)
 parser.add_argument('--active_learning_oracle_error_prob_func', choices=error_prob_feature_functional_map.keys(), type=str, required=False)
@@ -237,6 +253,11 @@ if active_learning:
     active_learning_oracle_error_prob_func_scaler = args.active_learning_oracle_error_prob_func_scaler
     active_learning_oracle_error_prob_func_max = args.active_learning_oracle_error_prob_func_max 
     active_learning_oracle_error_prob_func_min = args.active_learning_oracle_error_prob_func_min 
+    active_learning_oracle_error_prob_func_count_conditional = args.active_learning_oracle_error_prob_func_count_conditional
+    if active_learning_oracle_error_prob_func_count_conditional is not None:
+        active_learning_oracle_error_prob_func_count_conditional_f = active_learning_oracle_error_prob_func_count_conditionals[active_learning_oracle_error_prob_func_count_conditional]
+    active_learning_oracle_error_prob_func_count_conditional_column=args.active_learning_oracle_error_prob_func_count_conditional_column
+    active_learning_oracle_error_prob_func_count_conditional_degree_limit = args.active_learning_oracle_error_prob_func_count_conditional_degree_limit
 
 if method_name in gnn_methods:
     gnn=True
@@ -289,6 +310,12 @@ value_counts = data_df[LABEL_COL].value_counts()
 print("Distribution of anomalies:")
 print(f"Non-anomaly (0): {value_counts[0]:,d} ({value_counts[0]/len(data_df):.3%})")
 print(f"Anomaly (1):     {value_counts[1]:,d} ({value_counts[1]/len(data_df):.3%})")
+
+# FILL NA TODO CHANGE
+na_cols= data_df.isna().any()
+if na_cols[na_cols==True].shape[0] > 0:
+    print("columns", na_cols[na_cols==True],"contain NA. Filing with 0")
+    data_df = data_df.fillna(0)
 
 # Re-number nodes
 data_df = data_df.reset_index(drop=False)
@@ -344,6 +371,10 @@ for sub_features in feature_sets:
     else:
         perturbed_y_train = y_train.copy()
     if active_learning:
+        if active_learning_oracle_error_prob_func_count_conditional  is not None:
+            active_learning_oracle_error_prob_func_count_conditional_f = partial(active_learning_oracle_error_prob_func_count_conditional_f, node_id_to_value={node_id: value for node_id, value in zip(data_df[node_id_col_label], data_df[active_learning_oracle_error_prob_func_count_conditional_column])}, value=active_learning_oracle_error_prob_func_count_conditional_degree_limit) 
+        else:
+            active_learning_oracle_error_prob_func_count_conditional_f = None
         # Initial data labeling
         y_revealed = active_learning_initial_label_strategy(y_train, data_df=X_train_full, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
         # sampling strategy
@@ -383,7 +414,7 @@ for sub_features in feature_sets:
             else:
                 labeling_cost = None
 
-            y_changed, oracle_zero_queries, oracle_one_queries, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, node_id_col_label=node_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min, active_learning_oracle_error_prob_alpha=active_learning_oracle_error_prob_alpha, active_learning_oracle_error_prob_depth=active_learning_oracle_error_prob_depth, source_col_label=source_col_label, target_col_label=target_col_label, relationships=relationships, vertex_to_id_map=vertex_to_id_map)
+            y_changed, oracle_zero_queries, oracle_one_queries, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, node_id_col_label=node_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min, active_learning_oracle_error_prob_alpha=active_learning_oracle_error_prob_alpha, active_learning_oracle_error_prob_depth=active_learning_oracle_error_prob_depth, source_col_label=source_col_label, target_col_label=target_col_label, relationships=relationships, vertex_to_id_map=vertex_to_id_map, active_learning_oracle_error_prob_func_count_conditional=active_learning_oracle_error_prob_func_count_conditional_f)
             y_revealed[query_idx] = y_changed
             cu_oracle_total_errors+=oracle_total_errors
             cu_oracle_zero_to_one_errors+=oracle_zero_to_one_errors
