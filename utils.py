@@ -168,11 +168,20 @@ def evaluate_predictions(y_true, y_score, y_prob, y_pred):
         stats[f'{label}_FP'] = fp
     return stats
 
-def change_to_ohe(df, col):
-    vals = df[col].unique().tolist()
-    if set(vals).intersection(set(df.columns.tolist())):
-        raise ValueError("A value in the categorical column already exists as a column in the df")
-    return df.join(pd.get_dummies(df['node_type']).astype(int)).drop(labels=[col], axis=1), vals
+def change_to_ohe(df, cols):
+    column_pairs = []
+    for col in cols:
+        vals = df[col].unique().tolist()
+        col_names = [col+'_'+str(val) for val in vals]
+        if set(col_names).intersection(set(df.columns.tolist())):
+            raise ValueError("A value in the categorical column already exists as a column in the df")
+        column_pairs.append((col, col_names))
+    return pd.get_dummies(df, columns=cols, dtype=int), column_pairs
+#def change_to_ohe(df, col):
+#    vals = df[col].unique().tolist()
+#    if set(vals).intersection(set(df.columns.tolist())):
+#        raise ValueError("A value in the categorical column already exists as a column in the df")
+#    return df.join(pd.get_dummies(df[col]).astype(int)).drop(labels=[col], axis=1), vals
 def random_perturb_set(X_train, y_train, perturb_count, random_state, feature, pos_to_neg=True, ascending=True, **kwargs):
     # sets 'k' 1s in the y_train array by sorting them rows based on feature
     if perturb_count <0:
@@ -682,8 +691,8 @@ def active_learning_full_labeling(y_true, **kwargs):
     samples = create_uniform_array(S)
     sample_from_P_0 = (samples< S ).astype(int)
     return sample_from_P_0.to_numpy()
-def active_learning_oracle_perfect(y_true, query_idx,node_id_col_label, full_features, **kwargs):
-    return y_true[query_idx], query_idx.shape[0]-y_true[query_idx].sum(), y_true[query_idx].sum(), 0, 0, 0, full_features[node_id_col_label].iloc[query_idx], np.zeros((query_idx.shape[0])), []
+def active_learning_oracle_perfect(y_true, query_idx, entity_id_col_label, full_features, **kwargs):
+    return y_true[query_idx], query_idx.shape[0]-y_true[query_idx].sum(), y_true[query_idx].sum(), 0, 0, 0, full_features[ entity_id_col_label].iloc[query_idx], np.zeros((query_idx.shape[0])), []
 
 def try_to_convert_to_number(v):
     try:
@@ -754,7 +763,7 @@ in_neighbors = None
 out_neighbors = None
 id_to_vertex_map = None
 UNNASSIGNED_LABEL = -1
-def active_learning_oracle_bias(y_true, query_idx,node_id_col_label, full_features, **kwargs):
+def active_learning_oracle_bias(y_true, query_idx, entity_id_col_label, full_features, **kwargs):
     relationships = kwargs['relationships']
     source_col_label = kwargs['source_col_label']
     target_col_label = kwargs['target_col_label']
@@ -793,10 +802,10 @@ def active_learning_oracle_bias(y_true, query_idx,node_id_col_label, full_featur
         #for source in inv_graph_df[target_col_label]: 
         #    for target in inv_graph_df[inv_graph_df[target_col_label] == source].iloc[0][source_col_label]: 
         #        assert(relationships[(relationships[target_col_label] == vertex_to_id_map[source]) & (relationships[source_col_label] == vertex_to_id_map[target])].shape[0] == 1) 
-    node_ids = full_features.iloc[query_idx][node_id_col_label]
+    node_ids = full_features.iloc[query_idx][ entity_id_col_label]
     true_labels = y_true[query_idx]
     true_label_col = 'true_labels'
-    count = pd.DataFrame({node_id_col_label:node_ids, true_label_col:true_labels})
+    count = pd.DataFrame({ entity_id_col_label:node_ids, true_label_col:true_labels})
     def count_labels(node_id, assigned_labels, in_neighbors, out_neighbors, d, visited=set()):
         if node_id in visited:
             return 0, 0
@@ -816,7 +825,7 @@ def active_learning_oracle_bias(y_true, query_idx,node_id_col_label, full_featur
 
 
          
-    count['counts'] = count.apply(lambda x: count_labels(node_id=x[node_id_col_label], assigned_labels=assigned_labels, in_neighbors=in_neighbors, out_neighbors=out_neighbors, d=depth), axis=1) 
+    count['counts'] = count.apply(lambda x: count_labels(node_id=x[ entity_id_col_label], assigned_labels=assigned_labels, in_neighbors=in_neighbors, out_neighbors=out_neighbors, d=depth), axis=1) 
     count['alpha(m1-m0)'] = count['counts'].apply(lambda x: error_prob_alpha*(x[1]-x[0]))
     count['error_prob'] = count.apply(lambda x: min(error_prob_max, error_prob_map[x[true_label_col]]+ (-1)**(x[true_label_col])*x['alpha(m1-m0)']) ,axis=1)
     
@@ -826,10 +835,10 @@ def active_learning_oracle_bias(y_true, query_idx,node_id_col_label, full_featur
     y_revealed = (choices-y_true[query_idx])**2
     for i, q in enumerate(query_idx):
         assigned_labels[id_to_vertex_map[q]] = y_revealed[i]
-    return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[node_id_col_label].iloc[query_idx], count['error_prob'].to_numpy().reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
+    return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[ entity_id_col_label].iloc[query_idx], count['error_prob'].to_numpy().reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
 
 
-def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx,node_id_col_label, full_features, **kwargs):
+def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx, entity_id_col_label, full_features, **kwargs):
      error_prob_func = error_prob_feature_functional_map[kwargs['active_learning_oracle_error_prob_func']]
      error_prob_scaler = kwargs['active_learning_oracle_error_prob_func_scaler']
      error_prob_constant = kwargs['active_learning_oracle_error_prob_func_constant']
@@ -846,8 +855,8 @@ def active_learning_oracle_nonuniform_feature_functional(y_true, query_idx,node_
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
      zero_to_one_errors, one_to_zero_errors, zero_queries, one_queries = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[node_id_col_label].iloc[query_idx], error_prob_array.reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
-def active_learning_oracle_nonuniform_feature_bins(y_true, query_idx,node_id_col_label, full_features, **kwargs):
+     return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[ entity_id_col_label].iloc[query_idx], error_prob_array.reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
+def active_learning_oracle_nonuniform_feature_bins(y_true, query_idx, entity_id_col_label, full_features, **kwargs):
      error_prob_map = kwargs['active_learning_oracle_error_prob_map']
      error_prob_feature = kwargs['active_learning_oracle_error_prob_feature']
      features = kwargs['full_features']
@@ -868,9 +877,9 @@ def active_learning_oracle_nonuniform_feature_bins(y_true, query_idx,node_id_col
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
      zero_to_one_errors, one_to_zero_errors, zero_queries, one_queries = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[node_id_col_label].iloc[query_idx], error_prob_array.reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
+     return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[ entity_id_col_label].iloc[query_idx], error_prob_array.reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
 
-def active_learning_oracle_nonuniform_label(y_true, query_idx,node_id_col_label, full_features, **kwargs):
+def active_learning_oracle_nonuniform_label(y_true, query_idx, entity_id_col_label, full_features, **kwargs):
      error_prob_map = kwargs['active_learning_oracle_error_prob_map']
      f = np.vectorize(lambda x: error_prob_map.get(x,x))
      error_prob_array = f(y_true[query_idx])
@@ -879,14 +888,14 @@ def active_learning_oracle_nonuniform_label(y_true, query_idx,node_id_col_label,
      choices = (uniform_sample<error_prob_array).astype(int).squeeze()
      zero_to_one_errors, one_to_zero_errors, zero_queries, one_queries = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[node_id_col_label].iloc[query_idx], error_prob_array.reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
-def active_learning_oracle_uniform(y_true, query_idx,node_id_col_label, full_features, **kwargs):
+     return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[ entity_id_col_label].iloc[query_idx], error_prob_array.reshape(-1).tolist(), np.argwhere(choices == 1).reshape(-1).tolist()
+def active_learning_oracle_uniform(y_true, query_idx, entity_id_col_label, full_features, **kwargs):
      error_prob = kwargs['active_learning_oracle_error_prob']
      uniform_sample = np.random.uniform(size=(query_idx.shape[0],1))
      choices = (uniform_sample<error_prob).astype(int).squeeze()
      zero_to_one_errors, one_to_zero_errors, zero_queries, one_queries = count_edits(choices, y_true[query_idx])
      y_revealed = (choices-y_true[query_idx])**2
-     return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[node_id_col_label].iloc[query_idx], [error_prob] * query_idx.shape[0], np.argwhere(choices == 1).reshape(-1).tolist()
+     return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[ entity_id_col_label].iloc[query_idx], [error_prob] * query_idx.shape[0], np.argwhere(choices == 1).reshape(-1).tolist()
     
 def active_learning_full_missing_value(y_true, **kwargs):
     # MinMax normalize the anomaly scores

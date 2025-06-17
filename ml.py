@@ -11,18 +11,22 @@ from sklearn.neighbors import LocalOutlierFactor
 """
 This will make higher scores more likely to be anomlaies
 """
-def direct_softmax(X_train, X_test, y_train, y_test, std_cols):
+def direct_softmax(X_train, X_test, y_train, y_test, std_cols, return_model_only=False):
     if X_test.ndim > 1 & X_test.shape[1] != 1:
         raise ValueError(f"Direct softmax scoring expects a single score per sample. Given test samples have {X_test.shape[1]} features")
+    if return_model_only:
+        return sc.special.softmax
     y_prob = sc.special.softmax(X_test[X_test.columns[0]])
     y_pred = X_test[X_test.columns[0]]>0.5
     return y_prob, y_pred
 """
 This will make lower scores more likely to be anomlaies
 """
-def direct_softmax_inv(X_train, X_test, y_train, y_test, std_cols):
+def direct_softmax_inv(X_train, X_test, y_train, y_test, std_cols, return_model_only=False):
     if X_test.ndim > 1 & X_test.shape[1] != 1:
         raise ValueError(f"Direct softmax scoring expects a single score per sample. Given test samples have {X_test.shape[1]} features")
+    if return_model_only:
+        return sc.special.softmax
     y_prob = 1 - sc.special.softmax(X_test[X_test.columns[0]])
     y_pred = X_test[X_test.columns[0]]>0.5
     return y_prob, y_pred
@@ -35,15 +39,18 @@ and then ask it to classify the test data
 """
 RandomForest
 """
-def RF(X_train, X_test, y_train, y_test, std_cols):
+def RF(X_train, X_test, y_train, y_test, std_cols, return_model_only=False, ):
     model = RandomForestClassifier()
+    if return_model_only:
+        return model
+
     model = model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
     #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
     y_prob = model.predict_proba(X_test)[:,1]
     return y_prob, y_pred
 
-def XGB_std(X_train, X_test, y_train, y_test, std_columns, **xgb_params):
+def XGB_std(X_train, X_test, y_train, y_test, std_columns, return_model_only=False, **xgb_params):
     """
     XGBoost classifier with standardization preprocessing
     
@@ -89,6 +96,10 @@ def XGB_std(X_train, X_test, y_train, y_test, std_columns, **xgb_params):
         ('preprocessor', column_transformer),
         ('classifier', XGBClassifier(**final_params))
     ])
+
+    if return_model_only:
+        return pipe
+
     
     # Fit the pipeline
     pipe.fit(X_train, np.ravel(y_train))
@@ -99,7 +110,7 @@ def XGB_std(X_train, X_test, y_train, y_test, std_columns, **xgb_params):
 """
 RandomForest std
 """
-def RF_std(X_train, X_test, y_train, y_test, std_columns):
+def RF_std(X_train, X_test, y_train, y_test, std_columns, return_model_only=False):
     column_transformer = ColumnTransformer(
         [('scale', StandardScaler(), std_columns)],
         remainder='passthrough'
@@ -108,6 +119,8 @@ def RF_std(X_train, X_test, y_train, y_test, std_columns):
         ('preprocessor', column_transformer),
         ('classifier', RandomForestClassifier())
     ])
+    if return_model_only:
+        return pipe
 
     """
     # Fit the pipeline to your data
@@ -118,7 +131,7 @@ def RF_std(X_train, X_test, y_train, y_test, std_columns):
     y_prob = pipe.predict_proba(X_test)[:,1]
     return y_prob, y_pred
 
-def lof_std(X_train, X_test, y_train, y_test, std_cols):
+def lof_std(X_train, X_test, y_train, y_test, std_cols, return_model_only=False):
     """
     Train an Isolation Forest model on the training data and use it for anomaly detection
     """
@@ -139,7 +152,7 @@ def lof_std(X_train, X_test, y_train, y_test, std_cols):
 
     return y_scores, y_pred
 
-def isolation_forest_method_std(X_train, X_test, y_train, y_test, std_cols):
+def isolation_forest_method_std(X_train, X_test, y_train, y_test, std_cols, return_model_only=False):
     """
     Train an Isolation Forest model on the training data and use it for anomaly detection
     """
@@ -153,6 +166,8 @@ def isolation_forest_method_std(X_train, X_test, y_train, y_test, std_cols):
     contamination = float(turn_to_ndarray(y_train).mean()) # Proportion of anomalies in the training data
 
     model = IsolationForest(contamination=contamination)
+    if return_model_only:
+        return model
     model.fit(np.concatenate([X_train_scaled, X_test_scaled],axis = 0))
 
     y_scores = model.decision_function(X_test_scaled)
@@ -162,7 +177,35 @@ def isolation_forest_method_std(X_train, X_test, y_train, y_test, std_cols):
     return y_scores, y_pred
 
 
-def isolation_forest_method(X_train, X_test, y_train, y_test, std_cols):
+def isolation_forest_method(X_train, X_test, y_train, y_test, std_cols, return_model_only=False):
+    """
+    Train an Isolation Forest model on the training data and use it for anomaly detection
+    """
+    contamination = float(turn_to_ndarray(y_train).mean()) # Proportion of anomalies in the training data
+    
+    column_transformer = ColumnTransformer(
+        [('scale', StandardScaler(), std_cols)],
+        remainder='passthrough'
+    )
+    
+    pipe = Pipeline([
+        ('preprocessor', column_transformer),
+        ('outlier_detector', IsolationForest(contamination=contamination))
+    ])
+    if return_model_only:
+        return pipe
+    
+    # Concatenate and fit on both train and test data (preserving your original logic)
+    X_combined = np.concatenate([X_train, X_test], axis=0)
+    pipe.fit(X_combined)
+    
+    # Get predictions and scores on test data
+    y_scores = pipe.decision_function(X_test)
+    y_pred = pipe.predict(X_test)
+    y_pred = np.where(y_pred == -1, 1, 0)
+    
+    return y_scores, y_pred
+def isolation_forest_method_old(X_train, X_test, y_train, y_test, std_cols, return_model_only=False):
     """
     Train an Isolation Forest model on the training data and use it for anomaly detection
     """
@@ -184,8 +227,12 @@ def isolation_forest_method(X_train, X_test, y_train, y_test, std_cols):
 """
 O-SVM
 """
-def OSVM(X_train, X_test, y_train, y_test, std_cols):
+def OSVM(X_train, X_test, y_train, y_test, std_cols, return_model_only=False):
     model = OneClassSVM()
+
+    if return_model_only:
+        return model
+
     model = model.fit(np.concatenate([X_train, X_test], axis=0))
     y_pred = model.predict(X_test)
     #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
@@ -194,7 +241,7 @@ def OSVM(X_train, X_test, y_train, y_test, std_cols):
 """
 O-SVM_std
 """
-def OSVM_std(X_train, X_test, y_train, y_test, std_columns):
+def OSVM_std(X_train, X_test, y_train, y_test, std_columns, return_model_only=False):
     """
     # Create a pipeline
     """
@@ -206,6 +253,8 @@ def OSVM_std(X_train, X_test, y_train, y_test, std_columns):
         ('preprocessor', column_transformer),
         ('classifier', OneClassSVM())
     ])
+    if return_model_only:
+        return pipe
 
     """
     # Fit the pipeline to your data
@@ -218,8 +267,12 @@ def OSVM_std(X_train, X_test, y_train, y_test, std_columns):
 """
 SVM
 """
-def SVM(X_train, X_test, y_train, y_test, std_cols):
+def SVM(X_train, X_test, y_train, y_test, std_cols, return_model_only=False):
     model = SVC(probability=True)
+
+    if return_model_only:
+        return model
+
     model = model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
     #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
@@ -229,7 +282,7 @@ def SVM(X_train, X_test, y_train, y_test, std_cols):
 """
 SVM_std
 """
-def SVM_std(X_train, X_test, y_train, y_test, std_columns):
+def SVM_std(X_train, X_test, y_train, y_test, std_columns, return_model_only=False):
     """
     # Create a pipeline
     """
@@ -241,6 +294,9 @@ def SVM_std(X_train, X_test, y_train, y_test, std_columns):
         ('scaler', column_transformer ),
         ('classifier', SVC(probability=True))
     ])
+
+    if return_model_only:
+        return pipe
 
     """
     # Fit the pipeline to your data
@@ -254,8 +310,11 @@ def SVM_std(X_train, X_test, y_train, y_test, std_columns):
 """
 Logistic regression
 """
-def LR(X_train, X_test, y_train, y_test, std_cols):
+def LR(X_train, X_test, y_train, y_test, std_cols, return_model_only=False):
     model = LogisticRegression()
+    if return_model_only:
+        return model
+
     model = model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
     #assert(np.equal(np.sum(model.predict_proba(X_test), axis=1).ravel(), np.ones(X_test.shape[0])).all())
@@ -265,7 +324,7 @@ def LR(X_train, X_test, y_train, y_test, std_cols):
 """
 Logistic regression, but first the features are standardized
 """
-def LR_std(X_train, X_test, y_train, y_test, std_columns):
+def LR_std(X_train, X_test, y_train, y_test, std_columns, return_model_only=False):
     """
     # Create a pipeline
     """
@@ -277,6 +336,9 @@ def LR_std(X_train, X_test, y_train, y_test, std_columns):
         ('scaler', column_transformer),
         ('classifier', LogisticRegression())
     ])
+
+    if return_model_only:
+        return pipe
 
     """
     # Fit the pipeline to your data

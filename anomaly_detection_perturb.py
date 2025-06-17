@@ -106,10 +106,13 @@ methods = {
 gnn_methods = ['CoLA', 'GAE', 'GAE_s']
 
 parser = argparse.ArgumentParser(description='Description of your program')
+parser.add_argument('--edge_classification', action='store_true')
 parser.add_argument('--edges_file', help='Path to the edge list', required=True)
+parser.add_argument('--nodes_file', help='Path to the node list', required=False)
 parser.add_argument('--source_col_label', help='column name of the source node of an edge', required=False, default='source_id')
 parser.add_argument('--target_col_label', help='column name of the source node of an edge', required=False, default='target_id')
-parser.add_argument('--node_id_col_label', help='column name of the node ID in the produced table', required=False, default='node_id')
+parser.add_argument('--node_id_col_name', help='column name of the node ID in the produced table', required=False, default='node_id')
+parser.add_argument('--entity_id_col_label', help='column name of the ID of entities being classified in the produced table', required=False, default='node_id')
 parser.add_argument('--features_files', nargs='+', help='File containig the centralities of the nodes', required=True)
 parser.add_argument('--numeric_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--std_feature_columns', required=False, action='append', nargs='*', default=[])
@@ -177,10 +180,13 @@ print("Start parameters")
 print(yaml.dump(vars(args)))
 print("End parameters")
 
+edge_classification = args.edge_classification
 edges_file = args.edges_file
+nodes_file = args.nodes_file
 source_col_label = args.source_col_label
 target_col_label = args.target_col_label
-node_id_col_label = args.node_id_col_label 
+entity_id_col_label = args.entity_id_col_label 
+node_id_col_name = args.node_id_col_name
 features_files = args.features_files
 blacklist_file = args.blacklist_file
 input_label_col = args.input_label_col
@@ -271,6 +277,10 @@ assert len(set(numeric_feature_columns).intersection(set(categorical_feature_col
 assert len(set(std_feature_columns).intersection(set(categorical_feature_columns))) == 0, "A feature must either be an categorical feature or a std feature, not both"
 
 relationships = pd.read_csv(edges_file)
+if edge_classification:
+    if nodes_file is None:
+        raise ValueError("If doing edge classification, you must pass the file of the node csv")
+    nodes = pd.read_csv(nodes_file)
 # filter out non panama papers
 """
 # Data preperation
@@ -279,7 +289,7 @@ Read the centralities table
 feature_tables = []
 for file in features_files:
     feature_tables.append(pd.read_csv(file))
-data_df = pd.concat([table.set_index(node_id_col_label) for table in feature_tables], axis=1).reset_index()
+data_df = pd.concat([table.set_index(entity_id_col_label) for table in feature_tables], axis=1).reset_index()
 if not all([feature_tables[0].shape[0] == table.shape[0] for table in feature_tables]):
     print("There is a mismatch in feature table sizes. Filling missing values with 0")
     data_df = data_df.fillna(0)
@@ -289,21 +299,19 @@ if ignore_missing_features:
     categorical_feature_columns = [col for col in categorical_feature_columns if col in data_df.columns]
 # if no columns are passed assume all columns are numerical features
 if (numeric_feature_columns is None or len(numeric_feature_columns) == 0) and (categorical_feature_columns is None or len(categorical_feature_columns) == 0) and (std_feature_columns is None or len(std_feature_columns) == 0):
-    numeric_feature_columns  = [col for col in data_df.columns if col != node_id_col_label]
+    numeric_feature_columns  = [col for col in data_df.columns if col != entity_id_col_label]
 
 ohe_feature_columns = []
 if categorical_feature_columns is not None:
-    for cat_feat in categorical_feature_columns:
-        data_df, ohe_columns = change_to_ohe(data_df, cat_feat)
-        ohe_feature_columns.append((cat_feat, ohe_columns))
+    data_df, ohe_feature_columns = change_to_ohe(data_df, categorical_feature_columns)
 # Add anomaly labels
 if blacklist_file is not None and input_label_col is not None:
     raise ValueError("Either pass a blacklist file or a column with the labels, not both")
 if blacklist_file is not None:
     LABEL_COL='label'
     blacklist_csv = pd.read_csv(blacklist_file)
-    blacklist_nodes_set = set(blacklist_csv[node_id_col_label].to_numpy().tolist())
-    data_df[LABEL_COL] = data_df[node_id_col_label].apply(lambda x: x in blacklist_nodes_set).astype(int)
+    blacklist_nodes_set = set(blacklist_csv[entity_id_col_label].to_numpy().tolist())
+    data_df[LABEL_COL] = data_df[entity_id_col_label].apply(lambda x: x in blacklist_nodes_set).astype(int)
 elif input_label_col is not None:
     LABEL_COL=input_label_col
 value_counts = data_df[LABEL_COL].value_counts()
@@ -319,7 +327,10 @@ if na_cols[na_cols==True].shape[0] > 0:
 
 # Re-number nodes
 data_df = data_df.reset_index(drop=False)
-vertex_to_id_map = data_df[node_id_col_label].reset_index().set_index(node_id_col_label).to_dict()['index']
+if not edge_classification:
+    vertex_to_id_map = data_df[entity_id_col_label].reset_index().set_index(entity_id_col_label).to_dict()['index']
+else:
+    vertex_to_id_map = nodes[node_id_col_name].reset_index().set_index(node_id_col_name).to_dict()['index']
 relationships[source_col_label] = relationships[source_col_label].map(vertex_to_id_map)
 relationships[target_col_label] = relationships[target_col_label].map(vertex_to_id_map)
 
@@ -353,10 +364,12 @@ for sub_features in feature_sets:
     train_test_random_state = np.random.RandomState(train_test_seed)
     idxes = np.arange(data_df.shape[0])
     if active_learning and active_learning_ulscores_location  is not None:            
+        if edge_classification:
+            raise ValueError("Active learning costs are not implemented for edge classification")
         ulscores_files = os.listdir(active_learning_ulscores_location) 
         ulscores_file = np.random.choice(ulscores_files)
         ulscores = pd.read_csv(os.path.join(active_learning_ulscores_location, ulscores_file))
-        ulscores['temporary_column_for_this_purpose_only']=ulscores[node_id_col_label].map(vertex_to_id_map)
+        ulscores['temporary_column_for_this_purpose_only']=ulscores[entity_id_col_label].map(vertex_to_id_map)
         data_df[active_learning_score_feature] = ulscores.sort_values('temporary_column_for_this_purpose_only')[active_learning_score_feature]
     perturb_random_state = np.random.RandomState(perturb_seed)
     X_train_idxes, X_test_idxes, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
@@ -372,7 +385,7 @@ for sub_features in feature_sets:
         perturbed_y_train = y_train.copy()
     if active_learning:
         if active_learning_oracle_error_prob_func_count_conditional  is not None:
-            active_learning_oracle_error_prob_func_count_conditional_f = partial(active_learning_oracle_error_prob_func_count_conditional_f, node_id_to_value={node_id: value for node_id, value in zip(data_df[node_id_col_label], data_df[active_learning_oracle_error_prob_func_count_conditional_column])}, value=active_learning_oracle_error_prob_func_count_conditional_degree_limit) 
+            active_learning_oracle_error_prob_func_count_conditional_f = partial(active_learning_oracle_error_prob_func_count_conditional_f, node_id_to_value={node_id: value for node_id, value in zip(data_df[entity_id_col_label], data_df[active_learning_oracle_error_prob_func_count_conditional_column])}, value=active_learning_oracle_error_prob_func_count_conditional_degree_limit) 
         else:
             active_learning_oracle_error_prob_func_count_conditional_f = None
         # Initial data labeling
@@ -382,7 +395,8 @@ for sub_features in feature_sets:
         qs_random_state.set_state(train_test_random_state.get_state())
         qs = active_learning_sampling_strategy(random_state=qs_random_state)
         # training 
-        clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
+        #clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
+        clf = SklearnClassifier(method(None, None, None, None, std_cols, return_model_only=True), classes=np.unique(labels_df))
         X_train = turn_to_ndarray(X_train_full[sub_features])
         X_test = turn_to_ndarray(X_test_full[sub_features])
         # candidates is node locations in the X_train_full array NOT their node_id or even their renamed node_id (i.e. index)
@@ -414,7 +428,7 @@ for sub_features in feature_sets:
             else:
                 labeling_cost = None
 
-            y_changed, oracle_zero_queries, oracle_one_queries, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, node_id_col_label=node_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min, active_learning_oracle_error_prob_alpha=active_learning_oracle_error_prob_alpha, active_learning_oracle_error_prob_depth=active_learning_oracle_error_prob_depth, source_col_label=source_col_label, target_col_label=target_col_label, relationships=relationships, vertex_to_id_map=vertex_to_id_map, active_learning_oracle_error_prob_func_count_conditional=active_learning_oracle_error_prob_func_count_conditional_f)
+            y_changed, oracle_zero_queries, oracle_one_queries, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, entity_id_col_label=entity_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min, active_learning_oracle_error_prob_alpha=active_learning_oracle_error_prob_alpha, active_learning_oracle_error_prob_depth=active_learning_oracle_error_prob_depth, source_col_label=source_col_label, target_col_label=target_col_label, relationships=relationships, vertex_to_id_map=vertex_to_id_map, active_learning_oracle_error_prob_func_count_conditional=active_learning_oracle_error_prob_func_count_conditional_f)
             y_revealed[query_idx] = y_changed
             cu_oracle_total_errors+=oracle_total_errors
             cu_oracle_zero_to_one_errors+=oracle_zero_to_one_errors
@@ -479,7 +493,7 @@ for sub_features in feature_sets:
             first_iteration = False
             if save_anomaly_scores is not None:
                 id_to_vertex_map = {v: k for k, v in vertex_to_id_map.items()}
-                anomaly_score_df = pd.DataFrame([(id_to_vertex_map[i], a_score.item()) for i, a_score in enumerate(score)], columns=[node_id_col_label, 'anomaly_scores'])
+                anomaly_score_df = pd.DataFrame([(id_to_vertex_map[i], a_score.item()) for i, a_score in enumerate(score)], columns=[entity_id_col_label, 'anomaly_scores'])
                 anomaly_score_df.to_csv(save_anomaly_scores, index=False)
                 
     else:
