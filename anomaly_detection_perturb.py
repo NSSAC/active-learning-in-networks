@@ -111,6 +111,7 @@ parser.add_argument('--edges_file', help='Path to the edge list', required=True)
 parser.add_argument('--nodes_file', help='Path to the node list', required=False)
 parser.add_argument('--source_col_label', help='column name of the source node of an edge', required=False, default='source_id')
 parser.add_argument('--target_col_label', help='column name of the source node of an edge', required=False, default='target_id')
+parser.add_argument('--train_test_mask_col_label', help='column name of the train/test mask (0:train, 1:val, 2: test)', required=False)
 parser.add_argument('--node_id_col_name', help='column name of the node ID in the produced table', required=False, default='node_id')
 parser.add_argument('--entity_id_col_label', help='column name of the ID of entities being classified in the produced table', required=False, default='node_id')
 parser.add_argument('--features_files', nargs='+', help='File containig the centralities of the nodes', required=True)
@@ -127,6 +128,7 @@ parser.add_argument('--undirected', action='store_false', dest='directed',
 parser.add_argument('--output', help='results output json', required=False)
 parser.add_argument('--log', help='file to write the logs from the experiment', required=False)
 parser.add_argument('--log_freq', help='Cycle frequency to log', required=False, default=1, type=int)
+parser.add_argument('--class_weight', help='Model uses class weights', action='store_true')
 parser.add_argument('--method_name', help='The method used for anomaly detection', choices=methods.keys())
 parser.add_argument('--test_size', required=False, default=0.1, type=float)
 parser.add_argument('--train_test_seed', required=False, default=47, type=int)
@@ -185,6 +187,7 @@ edges_file = args.edges_file
 nodes_file = args.nodes_file
 source_col_label = args.source_col_label
 target_col_label = args.target_col_label
+train_test_mask_col_label = args.train_test_mask_col_label
 entity_id_col_label = args.entity_id_col_label 
 node_id_col_name = args.node_id_col_name
 features_files = args.features_files
@@ -193,6 +196,7 @@ input_label_col = args.input_label_col
 output = args.output
 log = args.log
 log_freq = args.log_freq
+class_weight = args.class_weight
 categorical_feature_columns = args.categorical_feature_columns
 numeric_feature_columns = args.numeric_feature_columns
 std_feature_columns = args.std_feature_columns
@@ -372,7 +376,13 @@ for sub_features in feature_sets:
         ulscores['temporary_column_for_this_purpose_only']=ulscores[entity_id_col_label].map(vertex_to_id_map)
         data_df[active_learning_score_feature] = ulscores.sort_values('temporary_column_for_this_purpose_only')[active_learning_score_feature]
     perturb_random_state = np.random.RandomState(perturb_seed)
-    X_train_idxes, X_test_idxes, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+    if train_test_mask_col_label is None:
+        X_train_idxes, X_test_idxes, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+    else:
+        X_train_idxes = data_df[data_df[train_test_mask_col_label] != 2].index.tolist()
+        X_test_idxes = data_df[data_df[train_test_mask_col_label] == 2].index.tolist()
+        y_train = labels_df[X_train_idxes]
+        y_test = labels_df[X_test_idxes]
     if path_to_save_test_idx is not None:
         np.save(path_to_save_test_idx, X_test_idxes)
     aggregated_labeling_cost = 0
@@ -396,7 +406,7 @@ for sub_features in feature_sets:
         qs = active_learning_sampling_strategy(random_state=qs_random_state)
         # training 
         #clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
-        clf = SklearnClassifier(method(None, None, None, None, std_cols, return_model_only=True), classes=np.unique(labels_df))
+        clf = SklearnClassifier(method(None, None, None, None, std_cols, class_weight=class_weight, return_model_only=True), classes=np.unique(labels_df))
         X_train = turn_to_ndarray(X_train_full[sub_features])
         X_test = turn_to_ndarray(X_test_full[sub_features])
         # candidates is node locations in the X_train_full array NOT their node_id or even their renamed node_id (i.e. index)
@@ -497,7 +507,7 @@ for sub_features in feature_sets:
                 anomaly_score_df.to_csv(save_anomaly_scores, index=False)
                 
     else:
-        y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols)
+        y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols, class_weight = class_weight )
         if log is not None:
             interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
             interm_stats = {key: float(val) for key, val in interm_stats.items()}
