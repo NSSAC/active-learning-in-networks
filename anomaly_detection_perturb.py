@@ -366,6 +366,7 @@ for sub_features in feature_sets:
         if not directed:
             data.edge_index = to_undirected(data.edge_index)
     train_test_random_state = np.random.RandomState(train_test_seed)
+    ml_method_random_state = np.random.RandomState(train_test_seed)
     idxes = np.arange(data_df.shape[0])
     if active_learning and active_learning_ulscores_location  is not None:            
         if edge_classification:
@@ -406,7 +407,7 @@ for sub_features in feature_sets:
         qs = active_learning_sampling_strategy(random_state=qs_random_state)
         # training 
         #clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
-        clf = SklearnClassifier(method(None, None, None, None, std_cols, class_weight=class_weight, return_model_only=True), classes=np.unique(labels_df))
+        clf = SklearnClassifier(method(None, None, None, None, std_cols, random_state=ml_method_random_state, class_weight=class_weight, return_model_only=True), classes=np.unique(labels_df))
         X_train = turn_to_ndarray(X_train_full[sub_features])
         X_test = turn_to_ndarray(X_test_full[sub_features])
         # candidates is node locations in the X_train_full array NOT their node_id or even their renamed node_id (i.e. index)
@@ -507,7 +508,7 @@ for sub_features in feature_sets:
                 anomaly_score_df.to_csv(save_anomaly_scores, index=False)
                 
     else:
-        y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols, class_weight = class_weight )
+        y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols, random_state=ml_method_random_state, class_weight = class_weight )
         if log is not None:
             interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
             interm_stats = {key: float(val) for key, val in interm_stats.items()}
