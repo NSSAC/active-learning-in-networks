@@ -118,6 +118,7 @@ parser.add_argument('--features_files', nargs='+', help='File containig the cent
 parser.add_argument('--numeric_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--std_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--categorical_feature_columns', required=False, action='append', nargs='*', default=[])
+parser.add_argument('--ohe_categorical_features', required=False, action='store_true')
 parser.add_argument('--blacklist_file', help='file containing the blacklisted nodes', required=False)
 parser.add_argument('--input_label_col', help='Column containing the labels (1 is anomalous)', required=False)
 parser.add_argument('--powerset_features', action='store_true')
@@ -198,6 +199,7 @@ log = args.log
 log_freq = args.log_freq
 class_weight = args.class_weight
 categorical_feature_columns = args.categorical_feature_columns
+ohe_categorical_features = args.ohe_categorical_features
 numeric_feature_columns = args.numeric_feature_columns
 std_feature_columns = args.std_feature_columns
 powerset_features = args.powerset_features
@@ -306,8 +308,10 @@ if (numeric_feature_columns is None or len(numeric_feature_columns) == 0) and (c
     numeric_feature_columns  = [col for col in data_df.columns if col != entity_id_col_label]
 
 ohe_feature_columns = []
-if categorical_feature_columns is not None:
-    data_df, ohe_feature_columns = change_to_ohe(data_df, categorical_feature_columns)
+if ohe_categorical_features:
+    if categorical_feature_columns is not None:
+        data_df, ohe_feature_columns = change_to_ohe(data_df, categorical_feature_columns)
+    categorical_feature_columns = []
 # Add anomaly labels
 if blacklist_file is not None and input_label_col is not None:
     raise ValueError("Either pass a blacklist file or a column with the labels, not both")
@@ -339,7 +343,7 @@ relationships[source_col_label] = relationships[source_col_label].map(vertex_to_
 relationships[target_col_label] = relationships[target_col_label].map(vertex_to_id_map)
 
 first_iteration = True
-all_features = numeric_feature_columns+std_feature_columns+[cols for _, cols in  ohe_feature_columns]
+all_features = numeric_feature_columns+std_feature_columns+categorical_feature_columns+[cols for _, cols in  ohe_feature_columns]
 if powerset_features:
     feature_sets = powerset(all_features)
 elif individual_features:
@@ -353,8 +357,10 @@ for sub_features in feature_sets:
         continue
     std_cols = [i for i, col in enumerate(sub_features) if col in std_feature_columns]
     std_cols_names = [col for _, col in enumerate(sub_features) if col in std_feature_columns]
+    cat_cols = [i for i, col in enumerate(sub_features) if col in categorical_feature_columns]
+    cat_cols_names = [col for _, col in enumerate(sub_features) if col in categorical_feature_columns]
     sub_features = flatten(sub_features)
-    print(f"{method_name}, {sub_features}, std cols: {std_cols}")
+    print(f"{method_name}, {sub_features}, std cols: {std_cols}, cat cols: {cat_cols}")
     stats = []
     labels_df = turn_to_ndarray(data_df[LABEL_COL])
     if gnn:
@@ -407,7 +413,7 @@ for sub_features in feature_sets:
         qs = active_learning_sampling_strategy(random_state=qs_random_state)
         # training 
         #clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
-        clf = SklearnClassifier(method(None, None, None, None, std_cols, random_state=ml_method_random_state, class_weight=class_weight, return_model_only=True), classes=np.unique(labels_df))
+        clf = SklearnClassifier(method(None, None, None, None, std_cols, cat_cols, random_state=ml_method_random_state, class_weight=class_weight, return_model_only=True), classes=np.unique(labels_df))
         X_train = turn_to_ndarray(X_train_full[sub_features])
         X_test = turn_to_ndarray(X_test_full[sub_features])
         # candidates is node locations in the X_train_full array NOT their node_id or even their renamed node_id (i.e. index)
@@ -508,7 +514,7 @@ for sub_features in feature_sets:
                 anomaly_score_df.to_csv(save_anomaly_scores, index=False)
                 
     else:
-        y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols, random_state=ml_method_random_state, class_weight = class_weight )
+        y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols, cat_cols, random_state=ml_method_random_state, class_weight = class_weight )
         if log is not None:
             interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
             interm_stats = {key: float(val) for key, val in interm_stats.items()}

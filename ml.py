@@ -1,3 +1,4 @@
+import pandas as pd
 from utils import turn_to_ndarray
 import numpy as np
 from sklearn.svm import OneClassSVM, SVC
@@ -11,7 +12,7 @@ from sklearn.neighbors import LocalOutlierFactor
 """
 This will make higher scores more likely to be anomlaies
 """
-def direct_softmax(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weight=False, return_model_only=False):
+def direct_softmax(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     if X_test.ndim > 1 & X_test.shape[1] != 1:
         raise ValueError(f"Direct softmax scoring expects a single score per sample. Given test samples have {X_test.shape[1]} features")
     if return_model_only:
@@ -22,7 +23,7 @@ def direct_softmax(X_train, X_test, y_train, y_test, std_cols, random_state=None
 """
 This will make lower scores more likely to be anomlaies
 """
-def direct_softmax_inv(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weight=False, return_model_only=False):
+def direct_softmax_inv(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     if X_test.ndim > 1 & X_test.shape[1] != 1:
         raise ValueError(f"Direct softmax scoring expects a single score per sample. Given test samples have {X_test.shape[1]} features")
     if return_model_only:
@@ -39,7 +40,7 @@ and then ask it to classify the test data
 """
 RandomForest
 """
-def RF(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weight=False, return_model_only=False, ):
+def RF(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False, ):
     model = RandomForestClassifier()
     if return_model_only:
         return model
@@ -50,7 +51,7 @@ def RF(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weig
     y_prob = model.predict_proba(X_test)[:,1]
     return y_prob, y_pred
 
-def XGB_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, class_weight=False, return_model_only=False, **xgb_params):
+def XGB_std(X_train, X_test, y_train, y_test, std_columns, cat_cols, random_state=None, class_weight=False, return_model_only=False, **xgb_params):
     """
     XGBoost classifier with standardization preprocessing
     
@@ -111,6 +112,8 @@ def XGB_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, cl
         xgb_params['scale_pos_weight'] = scale_pos_weight
     if random_state is not None:
         xgb_params['random_state'] = random_state
+    if len(cat_cols) > 0:
+        xgb_params['enable_categorical'] = True
 
     # Set default parameters if not provided
     default_params = {
@@ -130,6 +133,10 @@ def XGB_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, cl
     if return_model_only:
         return pipe
 
+    X_train = pd.DataFrame(X_train)
+    X_test = pd.DataFrame(X_test)
+    for df in [X_train, X_test]:
+        df = df.astype({df.columns[col]:'category' for col in cat_cols})
     
     # Fit the pipeline
     pipe.fit(X_train, np.ravel(y_train))
@@ -140,7 +147,7 @@ def XGB_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, cl
 """
 RandomForest std
 """
-def RF_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, class_weight=False, return_model_only=False):
+def RF_std(X_train, X_test, y_train, y_test, std_columns, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     column_transformer = ColumnTransformer(
         [('scale', StandardScaler(), std_columns)],
         remainder='passthrough'
@@ -161,7 +168,7 @@ def RF_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, cla
     y_prob = pipe.predict_proba(X_test)[:,1]
     return y_prob, y_pred
 
-def lof_std(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weight=False, return_model_only=False):
+def lof_std(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     """
     Train an Isolation Forest model on the training data and use it for anomaly detection
     """
@@ -182,7 +189,7 @@ def lof_std(X_train, X_test, y_train, y_test, std_cols, random_state=None, class
 
     return y_scores, y_pred
 
-def isolation_forest_method_std(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weight=False, return_model_only=False):
+def isolation_forest_method_std(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     """
     Train an Isolation Forest model on the training data and use it for anomaly detection
     """
@@ -207,7 +214,7 @@ def isolation_forest_method_std(X_train, X_test, y_train, y_test, std_cols, rand
     return y_scores, y_pred
 
 
-def isolation_forest_method(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weight=False, return_model_only=False):
+def isolation_forest_method(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     """
     Train an Isolation Forest model on the training data and use it for anomaly detection
     """
@@ -235,7 +242,7 @@ def isolation_forest_method(X_train, X_test, y_train, y_test, std_cols, random_s
     y_pred = np.where(y_pred == -1, 1, 0)
     
     return y_scores, y_pred
-def isolation_forest_method_old(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weight=False, return_model_only=False):
+def isolation_forest_method_old(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     """
     Train an Isolation Forest model on the training data and use it for anomaly detection
     """
@@ -257,7 +264,7 @@ def isolation_forest_method_old(X_train, X_test, y_train, y_test, std_cols, rand
 """
 O-SVM
 """
-def OSVM(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weight=False, return_model_only=False):
+def OSVM(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     model = OneClassSVM()
 
     if return_model_only:
@@ -271,7 +278,7 @@ def OSVM(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_we
 """
 O-SVM_std
 """
-def OSVM_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, class_weight=False, return_model_only=False):
+def OSVM_std(X_train, X_test, y_train, y_test, std_columns, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     """
     # Create a pipeline
     """
@@ -297,7 +304,7 @@ def OSVM_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, c
 """
 SVM
 """
-def SVM(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weight=False, return_model_only=False):
+def SVM(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     model = SVC(probability=True)
 
     if return_model_only:
@@ -312,7 +319,7 @@ def SVM(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_wei
 """
 SVM_std
 """
-def SVM_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, class_weight=False, return_model_only=False):
+def SVM_std(X_train, X_test, y_train, y_test, std_columns, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     """
     # Create a pipeline
     """
@@ -340,7 +347,7 @@ def SVM_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, cl
 """
 Logistic regression
 """
-def LR(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weight=False, return_model_only=False):
+def LR(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     model = LogisticRegression()
     if return_model_only:
         return model
@@ -354,7 +361,7 @@ def LR(X_train, X_test, y_train, y_test, std_cols, random_state=None, class_weig
 """
 Logistic regression, but first the features are standardized
 """
-def LR_std(X_train, X_test, y_train, y_test, std_columns, random_state=None, class_weight=False, return_model_only=False):
+def LR_std(X_train, X_test, y_train, y_test, std_columns, cat_cols, random_state=None, class_weight=False, return_model_only=False):
     """
     # Create a pipeline
     """
