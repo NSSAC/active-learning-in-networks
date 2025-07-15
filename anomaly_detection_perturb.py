@@ -53,6 +53,55 @@ perturb_strategies = {
         'random_set': random_perturb_set,
         'feature_set_correct':feature_perturb_set_correctly,
         }
+class US:
+    def __init__(self, random_state):
+        self.random_state = random_state
+        if not isinstance(self.random_state, np.random.RandomState):
+            self.random_state = np.random.RandomState(self.random_state)
+        self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
+
+    def query(self, X, y, batch_size, candidates, **kwargs):
+        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
+        return query_idx 
+class USPlusGNN:
+    def __init__(self, random_state):
+        self.random_state = random_state
+        if not isinstance(self.random_state, np.random.RandomState):
+            self.random_state = np.random.RandomState(self.random_state)
+        self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
+        self.scores = None
+
+    def query(self, X, y, batch_size, candidates, **kwargs):
+        if self.scores is None:
+            gnn_features_std = kwargs['gnn_features_std']
+            gnn_features_num = kwargs['gnn_features_num']
+            gnn_features_ohe = kwargs['gnn_features_ohe']
+            gnn_features = gnn_features_std+gnn_features_num+gnn_features_ohe
+            data_df_full = kwargs['data_df_full']
+            relationships = kwargs['relationships']
+            source_col_label = kwargs['source_col_label']
+            target_col_label = kwargs['target_col_label']
+            gnn_feature_df = data_df_full[gnn_features].copy()
+            if len(gnn_features_std) > 0:
+                gnn_feature_df[gnn_features_std] = StandardScaler().fit_transform(gnn_feature_df[gnn_features_std])
+            pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df))
+            # Standardize features
+            if not directed:
+                pyg_graph.edge_index = to_undirected(pyg_graph.edge_index)
+            gnn_model=methods[kwargs['gnn_model_name']](gpu=0, verbose=0)
+            gnn_model.fit(pyg_graph)
+            pred, score, prob = gnn_model.predict(
+                    pyg_graph,
+                    return_pred=True,
+                    return_prob=True,
+                    return_score=True)
+            train_prob = prob[kwargs['train_idxes']]
+            vec_func = np.vectorize(active_learning_cost_func_types[kwargs['vectorization_function']])
+            applied_cost = vec_func(train_prob)
+            self.scores = applied_cost
+        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=self.scores)
+
+        return query_idx 
 class RandomSampler:
     def __init__(self, random_state):
         self.random_state = random_state
@@ -64,8 +113,9 @@ class RandomSampler:
         return query_idx 
     
 active_learning_sampling_strategies = {
-        'uncertainty_sampling_entropy': partial(UncertaintySampling, method='entropy'),
-        'random_sampling': RandomSampler
+        'uncertainty_sampling_entropy': US,
+        'random_sampling': RandomSampler,
+        'us_plus_gnn':USPlusGNN
         }
 
 feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct', 'multi_feature_norm_sum', 'multi_feature_norm_sum_square', 'multi_feature_std_sum', 'multi_feature_std_sum_square', 'feature_set_correct_uniform_error', 'set_correct_uniform_error']
@@ -171,6 +221,7 @@ parser.add_argument('--active_learning_oracle_error_prob_func_scaler', type=floa
 parser.add_argument('--active_learning_oracle_error_prob_func_max', type=float, required=False, default=1)
 parser.add_argument('--active_learning_oracle_error_prob_func_min', type=float, required=False, default=0)
 parser.add_argument('--active_learning_sampling_strategy', type=str, choices=active_learning_sampling_strategies.keys(), required=False, default='uncertainty_sampling_entropy')
+parser.add_argument('--active_learning_sampling_strategy_kwargs', type=json.loads, default={})
 parser.add_argument('--path_to_save_model', required=False, type=str)
 parser.add_argument('--path_to_save_test_idx', required=False, type=str)
 
@@ -252,6 +303,7 @@ if active_learning:
     active_learning_cost_func_type = args.active_learning_cost_func_type
     active_learning_cost_func = active_learning_cost_func_types[active_learning_cost_func_type]
     active_learning_sampling_strategy = active_learning_sampling_strategies[args.active_learning_sampling_strategy]
+    active_learning_sampling_strategy_kwargs = args.active_learning_sampling_strategy_kwargs
     active_learning_oracle_strategy = active_learning_oracle_strategies[args.active_learning_oracle_strategy]
     active_learning_oracle_error_prob_map = args.active_learning_oracle_error_prob_map
     active_learning_oracle_error_prob_feature = args.active_learning_oracle_error_prob_feature
@@ -363,14 +415,17 @@ for sub_features in feature_sets:
     print(f"{method_name}, {sub_features}, std cols: {std_cols}, cat cols: {cat_cols}")
     stats = []
     labels_df = turn_to_ndarray(data_df[LABEL_COL])
-    if gnn:
-        gnn_feature_df = data_df[sub_features].copy()
-        if len(std_cols_names) > 0:
-            gnn_feature_df[std_cols_names] = StandardScaler().fit_transform(gnn_feature_df[std_cols_names])
-        data = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[sub_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df))
-        # Standardize features
-        if not directed:
-            data.edge_index = to_undirected(data.edge_index)
+    if len(cat_cols)>0:
+        print("Warning: GNN does not process categorical features. Ignoring categorical features ...")
+    # Making GNN graph object
+    gnn_features = [f for f in sub_features if f not in cat_cols_names]
+    gnn_feature_df = data_df[gnn_features].copy()
+    if len(std_cols_names) > 0:
+        gnn_feature_df[std_cols_names] = StandardScaler().fit_transform(gnn_feature_df[std_cols_names])
+    pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df))
+    # Standardize features
+    if not directed:
+        pyg_graph.edge_index = to_undirected(pyg_graph.edge_index)
     train_test_random_state = np.random.RandomState(train_test_seed)
     ml_method_random_state = np.random.RandomState(train_test_seed)
     idxes = np.arange(data_df.shape[0])
@@ -438,7 +493,7 @@ for sub_features in feature_sets:
             else:
                 cost = None
                 applied_cost = None
-            query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us, utility_weight=applied_cost)
+            query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_full=data_df, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, train_idxes=X_train_idxes, **active_learning_sampling_strategy_kwargs)
             if active_learning_cost_feature is not None:
                 labeling_cost = X_train_full.iloc[query_idx][active_learning_cost_feature].sum()
                 aggregated_labeling_cost += labeling_cost
@@ -495,9 +550,9 @@ for sub_features in feature_sets:
                 pickle.dump(clf.estimator_, fout)
     elif gnn:
         detector = method(gpu=0, verbose=0)
-        detector.fit(data)
+        detector.fit(pyg_graph)
         pred, score, prob = detector.predict(
-                data,
+                pyg_graph,
                 return_pred=True,
                 return_prob=True,
                 return_score=True)
