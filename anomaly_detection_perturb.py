@@ -63,6 +63,45 @@ class US:
     def query(self, X, y, batch_size, candidates, **kwargs):
         query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
         return query_idx 
+class USPlusGNNScores:
+    def __init__(self, random_state):
+        self.random_state = random_state
+        if not isinstance(self.random_state, np.random.RandomState):
+            self.random_state = np.random.RandomState(self.random_state)
+        self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
+        self.scores = None
+
+    def query(self, X, y, batch_size, candidates, **kwargs):
+        if self.scores is None:
+            gnn_features_std = kwargs['gnn_features_std']
+            gnn_features_num = kwargs['gnn_features_num']
+            gnn_features_ohe = kwargs['gnn_features_ohe']
+            gnn_features = gnn_features_std+gnn_features_num+gnn_features_ohe
+            data_df_full = kwargs['data_df_full']
+            relationships = kwargs['relationships']
+            source_col_label = kwargs['source_col_label']
+            target_col_label = kwargs['target_col_label']
+            gnn_feature_df = data_df_full[gnn_features].copy()
+            if len(gnn_features_std) > 0:
+                gnn_feature_df[gnn_features_std] = StandardScaler().fit_transform(gnn_feature_df[gnn_features_std])
+            pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df))
+            # Standardize features
+            if not directed:
+                pyg_graph.edge_index = to_undirected(pyg_graph.edge_index)
+            gnn_model=methods[kwargs['gnn_model_name']](gpu=0, verbose=0)
+            gnn_model.fit(pyg_graph)
+            pred, score, prob = gnn_model.predict(
+                    pyg_graph,
+                    return_pred=True,
+                    return_prob=True,
+                    return_score=True)
+            train_prob = score[kwargs['train_idxes']]
+            vec_func = np.vectorize(active_learning_cost_func_types[kwargs['vectorization_function']])
+            applied_cost = vec_func(train_prob)
+            self.scores = applied_cost
+        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=self.scores)
+
+        return query_idx 
 class USPlusGNN:
     def __init__(self, random_state):
         self.random_state = random_state
@@ -115,7 +154,8 @@ class RandomSampler:
 active_learning_sampling_strategies = {
         'uncertainty_sampling_entropy': US,
         'random_sampling': RandomSampler,
-        'us_plus_gnn':USPlusGNN
+        'us_plus_gnn':USPlusGNN,
+        'us_plus_gnn_scores':USPlusGNNScores
         }
 
 feature_perturb_strategies = ['feature', 'feature_set', 'random_set', 'feature_set_correct', 'multi_feature_norm_sum', 'multi_feature_norm_sum_square', 'multi_feature_std_sum', 'multi_feature_std_sum_square', 'feature_set_correct_uniform_error', 'set_correct_uniform_error']
