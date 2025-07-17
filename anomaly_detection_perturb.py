@@ -53,6 +53,7 @@ perturb_strategies = {
         'random_set': random_perturb_set,
         'feature_set_correct':feature_perturb_set_correctly,
         }
+CURR_SCORES = None
 class US:
     def __init__(self, random_state):
         self.random_state = random_state
@@ -61,6 +62,11 @@ class US:
         self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
 
     def query(self, X, y, batch_size, candidates, **kwargs):
+        global CURR_SCORES
+        if CURR_SCORES is None:
+            CURR_SCORES = kwargs['utility_weight']
+        else:
+            assert((CURR_SCORES == kwargs['utility_weight']).all())
         query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
         return query_idx 
 class USPlusGNNScores:
@@ -97,6 +103,8 @@ class USPlusGNNScores:
                     return_pred=True,
                     return_prob=True,
                     return_score=True)
+            score_df = pd.DataFrame(score, columns=['score'])
+            train_score = score_df['score'].loc[kwargs['train_idxes']] 
             #id_to_vertex_map = {v: k for k, v in vertex_to_id_map.items()}
             #for i in range(10):
             #    gnn_model=methods[kwargs['gnn_model_name']](gpu=0, verbose=0)
@@ -112,13 +120,22 @@ class USPlusGNNScores:
             #    anomaly_score_df.to_csv(f"/scratch/nmm2uy/icij/new_anomaly_scores/ascores{i}.csv", index=False)
             #    print("printed", f"/scratch/nmm2uy/icij/new_anomaly_scores/ascores{i}.csv")
             #exit()
-            vec_func = np.vectorize(active_learning_cost_func_types[kwargs['vectorization_function']])
-            applied_cost = vec_func(np.float64(score.numpy()))
+            #vec_func = np.vectorize(active_learning_cost_func_types[kwargs['vectorization_function']])
+            #applied_cost = vec_func(np.float64(train_score))
+            #applied
+            #old_applied_cost = vec_func(np.float64(score.numpy()))
             #self.id_to_vertex_map = {i: v for v, i in vertex_to_id_map.items()}
             #self.scores = {self.id_to_vertex_map[i]: a_score for i, a_score in enumerate(applied_cost)}
         #query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=np.array([self.scores[self.id_to_vertex_map[idx]] for idx in kwargs['train_idxes']]))
             #applied_cost = vec_func(train_prob)
-            self.scores = applied_cost[kwargs['train_idxes']]
+            #self.old_scores = old_applied_cost
+            #self.scores = applied_cost
+            self.scores = train_score.apply(active_learning_cost_func_types[kwargs['vectorization_function']]).to_numpy()
+        global CURR_SCORES
+        if CURR_SCORES is None:
+            CURR_SCORES = self.scores
+        else:
+            assert((CURR_SCORES == self.scores).all())
         query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=self.scores)
         return query_idx 
 class USPlusGNN:
@@ -446,7 +463,8 @@ if na_cols[na_cols==True].shape[0] > 0:
 
 # Re-number nodes
 data_df = data_df.sample(frac=1, random_state=train_test_seed).reset_index(drop=True)
-data_df = data_df.reset_index(drop=False)
+data_df = data_df.reset_index(drop=True)
+idxes = data_df.index.tolist()
 if not edge_classification:
     vertex_to_id_map = data_df[entity_id_col_label].reset_index().set_index(entity_id_col_label).to_dict()['index']
 else:
@@ -487,7 +505,6 @@ for sub_features in feature_sets:
         pyg_graph.edge_index = to_undirected(pyg_graph.edge_index)
     train_test_random_state = np.random.RandomState(train_test_seed)
     ml_method_random_state = np.random.RandomState(train_test_seed)
-    idxes = np.arange(data_df.shape[0])
     if active_learning and active_learning_ulscores_location  is not None:            
         if edge_classification:
             raise ValueError("Active learning costs are not implemented for edge classification")
