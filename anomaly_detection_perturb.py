@@ -511,8 +511,9 @@ for sub_features in feature_sets:
         ulscores_files = os.listdir(active_learning_ulscores_location) 
         ulscores_file = ulscores_files[train_test_seed%len(ulscores_files)]
         ulscores = pd.read_csv(os.path.join(active_learning_ulscores_location, ulscores_file))
-        ulscores['temporary_column_for_this_purpose_only']=ulscores[entity_id_col_label].map(vertex_to_id_map)
-        data_df[active_learning_score_feature] = ulscores.sort_values('temporary_column_for_this_purpose_only')[active_learning_score_feature]
+        data_df = data_df.drop(columns=[active_learning_score_feature]).merge(ulscores, on=entity_id_col_label)
+        #ulscores['temporary_column_for_this_purpose_only']=ulscores[entity_id_col_label].map(vertex_to_id_map)
+        #data_df[active_learning_score_feature] = ulscores.sort_values('temporary_column_for_this_purpose_only')[active_learning_score_feature]
     perturb_random_state = np.random.RandomState(perturb_seed)
     if train_test_mask_col_label is None:
         X_train_idxes, X_test_idxes, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
