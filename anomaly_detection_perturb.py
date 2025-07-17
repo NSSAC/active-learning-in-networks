@@ -445,6 +445,7 @@ if na_cols[na_cols==True].shape[0] > 0:
     data_df = data_df.fillna(0)
 
 # Re-number nodes
+data_df = data_df.sample(frac=1, random_state=train_test_seed).reset_index(drop=True)
 data_df = data_df.reset_index(drop=False)
 if not edge_classification:
     vertex_to_id_map = data_df[entity_id_col_label].reset_index().set_index(entity_id_col_label).to_dict()['index']
