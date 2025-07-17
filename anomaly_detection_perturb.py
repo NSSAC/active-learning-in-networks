@@ -114,9 +114,12 @@ class USPlusGNNScores:
             #exit()
             vec_func = np.vectorize(active_learning_cost_func_types[kwargs['vectorization_function']])
             applied_cost = vec_func(np.float64(score.numpy()))
-            self.id_to_vertex_map = {i: v for v, i in vertex_to_id_map.items()}
-            self.scores = {self.id_to_vertex_map[i]: a_score for i, a_score in enumerate(applied_cost)}
-        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=np.array([self.scores[self.id_to_vertex_map[idx]] for idx in kwargs['train_idxes']]))
+            #self.id_to_vertex_map = {i: v for v, i in vertex_to_id_map.items()}
+            #self.scores = {self.id_to_vertex_map[i]: a_score for i, a_score in enumerate(applied_cost)}
+        #query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=np.array([self.scores[self.id_to_vertex_map[idx]] for idx in kwargs['train_idxes']]))
+            #applied_cost = vec_func(train_prob)
+            self.scores = applied_cost[kwargs['train_idxes']]
+        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=self.scores)
         return query_idx 
 class USPlusGNN:
     def __init__(self, random_state):
@@ -488,7 +491,7 @@ for sub_features in feature_sets:
         if edge_classification:
             raise ValueError("Active learning costs are not implemented for edge classification")
         ulscores_files = os.listdir(active_learning_ulscores_location) 
-        ulscores_file = np.random.choice(ulscores_files)
+        ulscores_file = ulscores_files[train_test_seed%len(ulscores_files)]
         ulscores = pd.read_csv(os.path.join(active_learning_ulscores_location, ulscores_file))
         ulscores['temporary_column_for_this_purpose_only']=ulscores[entity_id_col_label].map(vertex_to_id_map)
         data_df[active_learning_score_feature] = ulscores.sort_values('temporary_column_for_this_purpose_only')[active_learning_score_feature]
