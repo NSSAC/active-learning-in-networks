@@ -1,3 +1,7 @@
+from skactiveml.pool import UncertaintySampling
+from sklearn.preprocessing import StandardScaler
+from torch_geometric.utils import to_undirected
+from torch_geometric.data import Data
 import pdb
 import torch
 import pandas as pd
@@ -897,6 +901,47 @@ def active_learning_oracle_uniform(y_true, query_idx, entity_id_col_label, full_
      y_revealed = (choices-y_true[query_idx])**2
      return y_revealed, zero_queries, one_queries, zero_to_one_errors, one_to_zero_errors, choices.sum(), full_features[ entity_id_col_label].iloc[query_idx], [error_prob] * query_idx.shape[0], np.argwhere(choices == 1).reshape(-1).tolist()
     
+class USPlusGNNTakeTwo:
+    def __init__(self, random_state):
+        self.random_state = random_state
+        if not isinstance(self.random_state, np.random.RandomState):
+            self.random_state = np.random.RandomState(self.random_state)
+        self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
+        self.train_applied_cost = None
+
+    def query(self, X, y, batch_size, candidates, **kwargs):
+        #relationships = kwargs['relationships']
+        #source_col = kwargs['source_col_label']
+        #target_col = kwargs['target_col_label']
+        data_df = kwargs['data_df_full']
+        #std_cols_names = kwargs['gnn_features_std']
+        #sub_features = kwargs['gnn_features_std']
+        #directed = kwargs['directed']
+        #labels_df = kwargs['labels_df_full']
+        #methods = kwargs['methods']
+        vectorization_functions = kwargs['vectorization_functions']
+        active_learning_cost_func = vectorization_functions[kwargs['vectorization_function']]
+        active_learning_cost_feature = kwargs['active_learning_cost_feature']
+        #gnn_feature_df = data_df[sub_features].copy()
+        #if len(std_cols_names) > 0:
+        #    gnn_feature_df[std_cols_names] = StandardScaler().fit_transform(gnn_feature_df[std_cols_names])
+        #data = Data(edge_index=torch.tensor(relationships[[source_col,target_col]].to_numpy().T), x=torch.tensor(gnn_feature_df[sub_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df))
+        ## Standardize features
+        #if not directed:
+        #    data.edge_index = to_undirected(data.edge_index)
+        #detector =methods[kwargs['gnn_model_name']](gpu=0, verbose=0)
+        #detector.fit(data)
+        #pred, score, prob = detector.predict(
+        #        data,
+        #        return_pred=True,
+        #        return_prob=True,
+        #        return_score=True)
+        score = data_df[active_learning_cost_feature].to_numpy()[kwargs['train_idxes']]
+        vec_func = np.vectorize(active_learning_cost_func)
+        applied_cost = vec_func(score)
+            #self.train_applied_cost = applied_cost[kwargs['train_idxes']]
+        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=applied_cost)
+        return query_idx 
 def active_learning_full_missing_value(y_true, **kwargs):
     # MinMax normalize the anomaly scores
     y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)

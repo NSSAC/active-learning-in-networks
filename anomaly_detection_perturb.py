@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std, XGB_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo
 
 import argparse
 
@@ -81,10 +81,12 @@ class USPlusGNNScores:
             relationships = kwargs['relationships']
             source_col_label = kwargs['source_col_label']
             target_col_label = kwargs['target_col_label']
+            vertex_to_id_map = kwargs['vertex_to_id_map']
+            directed = kwargs['directed']
             gnn_feature_df = data_df_full[gnn_features].copy()
             if len(gnn_features_std) > 0:
                 gnn_feature_df[gnn_features_std] = StandardScaler().fit_transform(gnn_feature_df[gnn_features_std])
-            pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df))
+            pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(kwargs['labels_df_full']))
             # Standardize features
             if not directed:
                 pyg_graph.edge_index = to_undirected(pyg_graph.edge_index)
@@ -95,12 +97,26 @@ class USPlusGNNScores:
                     return_pred=True,
                     return_prob=True,
                     return_score=True)
-            train_prob = score[kwargs['train_idxes']]
-            vec_func = np.vectorize(active_learning_cost_func_types[kwargs['vectorization_function']])
-            applied_cost = vec_func(train_prob)
-            self.scores = applied_cost
-        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=self.scores)
+            #id_to_vertex_map = {v: k for k, v in vertex_to_id_map.items()}
+            #for i in range(10):
+            #    gnn_model=methods[kwargs['gnn_model_name']](gpu=0, verbose=0)
 
+            #    gnn_model.fit(pyg_graph)
+            #    pred, score, prob = gnn_model.predict(
+            #        pyg_graph,
+            #        return_pred=True,
+            #        return_prob=True,
+            #        return_score=True)
+
+            #    anomaly_score_df = pd.DataFrame([(id_to_vertex_map[i], a_score.item()) for i, a_score in enumerate(score)], columns=[entity_id_col_label, 'anomaly_scores'])
+            #    anomaly_score_df.to_csv(f"/scratch/nmm2uy/icij/new_anomaly_scores/ascores{i}.csv", index=False)
+            #    print("printed", f"/scratch/nmm2uy/icij/new_anomaly_scores/ascores{i}.csv")
+            #exit()
+            vec_func = np.vectorize(active_learning_cost_func_types[kwargs['vectorization_function']])
+            applied_cost = vec_func(np.float64(score.numpy()))
+            self.id_to_vertex_map = {i: v for v, i in vertex_to_id_map.items()}
+            self.scores = {self.id_to_vertex_map[i]: a_score for i, a_score in enumerate(applied_cost)}
+        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=np.array([self.scores[self.id_to_vertex_map[idx]] for idx in kwargs['train_idxes']]))
         return query_idx 
 class USPlusGNN:
     def __init__(self, random_state):
@@ -123,7 +139,7 @@ class USPlusGNN:
             gnn_feature_df = data_df_full[gnn_features].copy()
             if len(gnn_features_std) > 0:
                 gnn_feature_df[gnn_features_std] = StandardScaler().fit_transform(gnn_feature_df[gnn_features_std])
-            pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df))
+            pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(kwargs['labels_df_full']))
             # Standardize features
             if not directed:
                 pyg_graph.edge_index = to_undirected(pyg_graph.edge_index)
@@ -463,7 +479,6 @@ for sub_features in feature_sets:
     if len(std_cols_names) > 0:
         gnn_feature_df[std_cols_names] = StandardScaler().fit_transform(gnn_feature_df[std_cols_names])
     pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df))
-    # Standardize features
     if not directed:
         pyg_graph.edge_index = to_undirected(pyg_graph.edge_index)
     train_test_random_state = np.random.RandomState(train_test_seed)
@@ -533,7 +548,7 @@ for sub_features in feature_sets:
             else:
                 cost = None
                 applied_cost = None
-            query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_full=data_df, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, train_idxes=X_train_idxes, **active_learning_sampling_strategy_kwargs)
+            query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_full=data_df, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, train_idxes=X_train_idxes, labels_df_full=labels_df, vertex_to_id_map=vertex_to_id_map, methods=methods, directed=directed, vectorization_functions=active_learning_cost_func_types,active_learning_cost_feature=active_learning_cost_feature, **active_learning_sampling_strategy_kwargs)
             if active_learning_cost_feature is not None:
                 labeling_cost = X_train_full.iloc[query_idx][active_learning_cost_feature].sum()
                 aggregated_labeling_cost += labeling_cost
