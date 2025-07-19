@@ -41,7 +41,7 @@ and then ask it to classify the test data
 RandomForest
 """
 def RF(X_train, X_test, y_train, y_test, std_cols, cat_cols, random_state=None, class_weight=False, return_model_only=False, ):
-    model = RandomForestClassifier()
+    model = RandomForestClassifier(random_state=random_state)
     if return_model_only:
         return model
 
@@ -154,7 +154,7 @@ def RF_std(X_train, X_test, y_train, y_test, std_columns, cat_cols, random_state
 )
     pipe = Pipeline([
         ('preprocessor', column_transformer),
-        ('classifier', RandomForestClassifier())
+        ('classifier', RandomForestClassifier(random_state=random_state))
     ])
     if return_model_only:
         return pipe
