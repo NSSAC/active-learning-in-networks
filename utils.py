@@ -1,3 +1,4 @@
+from sklearn import clone
 from skactiveml.pool import UncertaintySampling
 from sklearn.preprocessing import StandardScaler
 from torch_geometric.utils import to_undirected
@@ -15,6 +16,27 @@ from sklearn.metrics import roc_auc_score, precision_score, recall_score, confus
 
 from blacklist_opensanctions import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes, generate_blacklist_from_config
 
+active_learning_cost_func_types = {
+        'nop': lambda x: 1,
+        'inv': lambda x: 1/x,
+        'entropy': lambda p_1: np.nan_to_num(-(np.log(p_1)*p_1 + (1-p_1)*np.log(1-p_1)))
+        }
+
+def alfnet_disagreement(y_preds, y_probs, num_classes):
+    num_nodes = y_preds[0].shape[0]
+    #pred_matrix = np.stack(y_preds, axis=1)
+    pred_counts = np.zeros((num_nodes, num_classes))
+    for y_pred in y_preds:
+        for u in range(num_nodes):
+            pred_counts[u, y_pred[u]]+=1
+    pred_portions = pred_counts/len(y_preds)
+    disagreement_scores = pd.Series(pred_portions[:, 0]).apply(active_learning_cost_func_types['entropy']).to_numpy()
+    return disagreement_scores 
+
+
+disagreement_functions  = {
+        'alfnet': alfnet_disagreement
+        }
 
 SOURCES_PREFIX=['Bahamas Leaks', 'Offshore Leaks', 'Panama Papers', 'Pandora Papers', 'Paradise Papers']
 def flatten(original_list):
@@ -954,6 +976,7 @@ class AlfNet:
     def query(self, X, y, batch_size, candidates, **kwargs):
         candidate_set = set(candidates)
         if not self.initialized:
+            self.initialized = True
             self.membership = kwargs['cluster_membership']
             self.num_nodes = len(self.membership)
             self.num_clusters = len(set(self.membership))
@@ -963,7 +986,7 @@ class AlfNet:
             self.cluster_sizes = {cluster:len(self.membership_sets[cluster]) for cluster in range(self.num_clusters)}
             self.biggest_cluster = sorted([(c, size) for c, size in self.cluster_sizes.items()], key=lambda x: x[1], reverse=True)[0][0]
             
-            choices = []
+            query_idx = []
             # Pick clusters
             cluster_lists = {cluster: np.array([v for v in self.membership_sets[cluster] if v in candidate_set]) for cluster in range(self.num_clusters)}
             if batch_size>self.num_clusters:
@@ -979,11 +1002,42 @@ class AlfNet:
             else:
                 pick_sizes = {c: 1 for c in self.random_state.choice([i for i in range(self.num_clusters)], replace=False, size=batch_size)}
             for cluster, num_choices in pick_sizes.items():
-                choices.extend(self.random_state.choice(cluster_lists[cluster], size = num_choices, replace=False))
-            return choices
+                query_idx.extend(self.random_state.choice(cluster_lists[cluster], size = num_choices, replace=False))
+            query_idx = np.array(query_idx)
+        else:
+            # Classify all the candidates using all the classifiers passed
+            if kwargs['fit_clf']:
+                co_clf = clone(kwargs['clf']).fit(X, y)
+                cc_clf = clone(kwargs['cc_clf']).fit(kwargs['X_cc_train'], y)
+            else:
+                co_clf = kwargs['clf']
+                cc_clf = kwargs['cc_clf']
+            X_co_cand = X[candidates]
+            X_cc_cand = kwargs['X_cc_train'][candidates]
+            y_co_cand_pred = co_clf.predict(X_co_cand) 
+            y_cc_cand_pred = cc_clf.predict(X_cc_cand) 
+            y_co_cand_prob = co_clf.predict_proba(X_co_cand) 
+            y_cc_cand_prob = cc_clf.predict_proba(X_cc_cand) 
+            # Come up with a disagreement score for each node
+            disgreement_function = disagreement_functions[kwargs['disagreement_function']]
+            disagreement_scores = disgreement_function ([y_co_cand_pred, y_cc_cand_pred],[y_co_cand_prob, y_cc_cand_prob], kwargs['num_classes'])
+            ## LATER
+            # Calculate the disagreement score per cluster
+            # Divide the disagreement score of each cluster by the number of nodes already in that cluster
+            # Sample from the batches based on their disagreement scores
+            ##
+            # Sample from nodes based on disagreement
+            if disagreement_scores.sum() != 0:
+                disagreement_probs = disagreement_scores/disagreement_scores.sum()
+            else:
+                disagreement_probs = None
+            # candidates is an array containing the locations of candidates in the X matrix
+            # candidate_idx is the index of the selected candidates in the candidate array
+            candidate_idx = self.random_state.choice(len(candidates), size=batch_size, p = disagreement_probs, replace=False)
+            query_idx = np.array(candidates)[candidate_idx]
 
-        #query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
-        return query_idx 
+        return query_idx
+
 import igraph
 def cluster_igraph(relationships, data_df, source_col_label, target_col_label, directed, **kwargs):
     g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]])
@@ -994,12 +1048,56 @@ def cluster_igraph(relationships, data_df, source_col_label, target_col_label, d
 def single_cluster(relationships, data_df, source_col_label, target_col_label, directed, **kwargs):
     return [0]*data_df.shape[0]
 
+def interm_label(data_df_I, co_clf, y_revealed_AL, X_train_idx_I, sub_features):
+    # all nodes (train and test) get a missing label initially
+    y_interm_I = np.array([MISSING_LABEL for i in range(data_df_I.shape[0])] )
+    for idx_in_y_revaeled, idx_in_data_df in enumerate(X_train_idx_I):
+        y_interm_I[idx_in_data_df] = y_revealed_AL[idx_in_y_revaeled]
+    idx_missing_labels = np.argwhere(np.isnan(y_interm_I))
+    predictions = co_clf.predict(data_df_I.loc[idx_missing_labels.flatten(), sub_features])
+    y_interm_I[idx_missing_labels.flatten()] = predictions
+    return y_interm_I
+def aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes):
+    num_nodes = data_df_I.shape[0]
+    counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
+    g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed)
+    adj_csr = g.get_adjacency_sparse()
+    indptr = adj_csr.indptr
+    indices = adj_csr.indices
+    # TODO: optimize by iterating only once and summing twice
+    for i in range(data_df_I.shape[0]):
+        for j in range(indptr[i], indptr[i+1]):
+            counts[i][y_interm_I[indices[j]]]+=1
+    proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
+    new_columns = [f'agg_{i}' for i in range(num_classes)]
+    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
+    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
+    return data_df_agg_I, new_columns
+
 def active_learning_full_missing_value(y_true, **kwargs):
     # MinMax normalize the anomaly scores
     y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)
     return y
+class USCC:
+    def __init__(self, random_state):
+        self.random_state = random_state
+        if not isinstance(self.random_state, np.random.RandomState):
+            self.random_state = np.random.RandomState(self.random_state)
+        self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
+        self.first_iteration = True
+
+    def query(self, X, y, batch_size, candidates, **kwargs):
+        if self.first_iteration:
+            self.first_iteration=False
+            query_idx = self.random_state.choice(candidates, size=batch_size, replace=False)
+        else:
+            query_idx =self.us.query(X=kwargs['X_cc_train'], y=y, clf=kwargs['cc_clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
+        return query_idx 
+
+active_learning_cc_aggregate_functions = {
+        '1d_neighborhood': aggregate_count_neighbors
+        }
 if __name__ == '__main__':
-    import networkx as nx
     print("sss")
     rows  = 100
     X_train = np.random.randint(0,10, size=(rows, 3))
