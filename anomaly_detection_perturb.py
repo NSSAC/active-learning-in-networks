@@ -586,28 +586,29 @@ for sub_features in feature_sets:
         if path_to_save_model is not None:
             with open(path_to_save_model, 'wb') as fout:
                 pickle.dump(clf.estimator_, fout)
-    elif gnn:
-        detector = method(gpu=0, verbose=0)
-        detector.fit(pyg_graph)
-        pred, score, prob = detector.predict(
-                pyg_graph,
-                return_pred=True,
-                return_prob=True,
-                return_score=True)
-
-        y_true = y_test
-        y_score = score[X_test_idxes]
-        y_pred = pred[X_test_idxes]
-        y_prob = prob[X_test_idxes]
-        if first_iteration:
-            first_iteration = False
-            if save_anomaly_scores is not None:
-                id_to_vertex_map = {v: k for k, v in vertex_to_id_map.items()}
-                anomaly_score_df = pd.DataFrame([(id_to_vertex_map[i], a_score.item()) for i, a_score in enumerate(score)], columns=[entity_id_col_label, 'anomaly_scores'])
-                anomaly_score_df.to_csv(save_anomaly_scores, index=False)
-                
     else:
-        y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols, cat_cols, random_state=ml_method_random_state, class_weight = class_weight )
+        if gnn:
+            detector = method(gpu=0, verbose=0)
+            detector.fit(pyg_graph)
+            pred, score, prob = detector.predict(
+                    pyg_graph,
+                    return_pred=True,
+                    return_prob=True,
+                    return_score=True)
+
+            y_true = y_test
+            y_score = score[X_test_idxes]
+            y_pred = pred[X_test_idxes]
+            y_prob = prob[X_test_idxes]
+            if first_iteration:
+                first_iteration = False
+                if save_anomaly_scores is not None:
+                    id_to_vertex_map = {v: k for k, v in vertex_to_id_map.items()}
+                    anomaly_score_df = pd.DataFrame([(id_to_vertex_map[i], a_score.item()) for i, a_score in enumerate(score)], columns=[entity_id_col_label, 'anomaly_scores'])
+                    anomaly_score_df.to_csv(save_anomaly_scores, index=False)
+                    
+        else:
+            y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols, cat_cols, random_state=ml_method_random_state, class_weight = class_weight )
         if log is not None:
             interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
             interm_stats = {key: float(val) for key, val in interm_stats.items()}
