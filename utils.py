@@ -942,6 +942,58 @@ class USPlusGNNTakeTwo:
             #self.train_applied_cost = applied_cost[kwargs['train_idxes']]
         query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=applied_cost)
         return query_idx 
+
+class AlfNet:
+    def __init__(self, random_state):
+        self.random_state = random_state
+        if not isinstance(self.random_state, np.random.RandomState):
+            self.random_state = np.random.RandomState(self.random_state)
+        self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
+        self.initialized = False
+
+    def query(self, X, y, batch_size, candidates, **kwargs):
+        candidate_set = set(candidates)
+        if not self.initialized:
+            self.membership = kwargs['cluster_membership']
+            self.num_nodes = len(self.membership)
+            self.num_clusters = len(set(self.membership))
+            self.membership_sets = {cluster: set() for cluster in range(self.num_clusters)}
+            for i, cluster in enumerate(self.membership):
+                self.membership_sets[cluster].add(i)
+            self.cluster_sizes = {cluster:len(self.membership_sets[cluster]) for cluster in range(self.num_clusters)}
+            self.biggest_cluster = sorted([(c, size) for c, size in self.cluster_sizes.items()], key=lambda x: x[1], reverse=True)[0][0]
+            
+            choices = []
+            # Pick clusters
+            cluster_lists = {cluster: np.array([v for v in self.membership_sets[cluster] if v in candidate_set]) for cluster in range(self.num_clusters)}
+            if batch_size>self.num_clusters:
+                #if there less clusters than batch size, pick proportionally from each cluster
+                pick_sizes = {c: int(batch_size*(len(cluster_lists[c])/self.num_nodes)) for c in range(self.num_clusters)}
+                if sum([v for v in pick_sizes.values()]) < batch_size:
+                    c = 0
+                    while sum([v for v in pick_sizes.values()]) < batch_size:
+                        if pick_sizes[c] < self.cluster_sizes[c]:
+                            pick_sizes[c]+=1
+                        c = (c+1)%self.num_clusters
+
+            else:
+                pick_sizes = {c: 1 for c in self.random_state.choice([i for i in range(self.num_clusters)], replace=False, size=batch_size)}
+            for cluster, num_choices in pick_sizes.items():
+                choices.extend(self.random_state.choice(cluster_lists[cluster], size = num_choices, replace=False))
+            return choices
+
+        #query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
+        return query_idx 
+import igraph
+def cluster_igraph(relationships, data_df, source_col_label, target_col_label, directed, **kwargs):
+    g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]])
+    num_communities = kwargs['num_communities']
+    dendogram = g.community_edge_betweenness(clusters = num_communities, directed=kwargs)
+    clustering = dendogram.as_clustering(n=num_communities)
+    return clustering.membership
+def single_cluster(relationships, data_df, source_col_label, target_col_label, directed, **kwargs):
+    return [0]*data_df.shape[0]
+
 def active_learning_full_missing_value(y_true, **kwargs):
     # MinMax normalize the anomaly scores
     y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)
@@ -990,6 +1042,9 @@ if __name__ == '__main__':
                                   [5,4],
                                   [6,5]
                                   ], columns=[source_col_label, target_col_label])
+    membership = cluster_igraph(relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, data_df=X_train, num_communities=2, directed=True)
+    qs = AlfNet(10)
+    query_idx = qs.query(X=X_train, y=y_revealed, clf=None, batch_size=2, candidates=[i for i in range(7)], relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, cluster_membership=membership)
     X_train = np.random.randint(0,10, size=(rows, 3))
     X_train = pd.DataFrame(X_train, columns=['one', 'two', 'three'], index=range(100,100+rows))
     X_train = X_train.reset_index()
