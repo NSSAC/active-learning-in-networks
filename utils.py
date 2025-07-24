@@ -54,6 +54,10 @@ def kl_divergence(p, q, epsilon=1e-10):
     
     return kl
 
+def bi_entropy_avg(y_preds, y_probs, num_classes):
+    kl_pq = kl_divergence(y_probs[0], y_probs[1])
+    kl_qp = kl_divergence(y_probs[1], y_probs[0])
+    return (kl_pq+kl_qp)/2
 def bi_entropy(y_preds, y_probs, num_classes):
     kl_pq = kl_divergence(y_probs[0], y_probs[1])
     kl_qp = kl_divergence(y_probs[1], y_probs[0])
@@ -72,7 +76,8 @@ def alfnet_disagreement(y_preds, y_probs, num_classes):
 
 disagreement_functions  = {
         'alfnet': alfnet_disagreement,
-        'bi_entropy': bi_entropy
+        'bi_entropy': bi_entropy,
+        'bi_entropy_avg': bi_entropy_avg,
         }
 
 SOURCES_PREFIX=['Bahamas Leaks', 'Offshore Leaks', 'Panama Papers', 'Pandora Papers', 'Paradise Papers']
