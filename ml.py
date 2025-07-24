@@ -384,3 +384,24 @@ def LR_std(X_train, X_test, y_train, y_test, std_columns, cat_cols, random_state
     y_pred = pipe.predict(X_test)
     y_prob = pipe.predict_proba(X_test)[:,1]
     return np.ravel(y_prob), y_pred
+from pygod.detector import CoLA, GAE
+from functools import partial
+methods = {
+        'LR': LR,
+        'LR_std': LR_std,
+        'SVM': SVM,
+        'SVM_std': SVM_std,
+        'RF': RF,
+        'RF_std': RF_std,
+        'isolation_forest': isolation_forest_method,
+        'isolation_forest_std': isolation_forest_method_std,
+        'lof_std': lof_std,
+        'ranking': direct_softmax,
+        'OSVM': OSVM,
+        'OSVM_std': OSVM_std,
+        'reverse_ranking': direct_softmax_inv,
+        'CoLA': partial(CoLA),
+        'GAE': partial(GAE),
+        'GAE_s': partial(GAE, recon_s=True),
+        'XGB_std': XGB_std,
+        }

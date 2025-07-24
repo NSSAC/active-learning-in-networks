@@ -15,10 +15,9 @@ from functools import partial
 
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
-from ml import LR, LR_std, SVM, SVM_std, RF, RF_std, isolation_forest_method, isolation_forest_method_std, direct_softmax, direct_softmax_inv, OSVM, OSVM_std, lof_std, XGB_std
 from pygod.detector import CoLA, GAE
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, interm_label, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, interm_label, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, methods, RandomSampler, USPlusGNN, USPlusGNNScores, US
 
 import argparse
 
@@ -57,103 +56,6 @@ perturb_strategies = {
         'random_set': random_perturb_set,
         'feature_set_correct':feature_perturb_set_correctly,
         }
-class US:
-    def __init__(self, random_state):
-        self.random_state = random_state
-        if not isinstance(self.random_state, np.random.RandomState):
-            self.random_state = np.random.RandomState(self.random_state)
-        self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
-
-    def query(self, X, y, batch_size, candidates, **kwargs):
-        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
-        return query_idx 
-class USPlusGNNScores:
-    def __init__(self, random_state):
-        self.random_state = random_state
-        if not isinstance(self.random_state, np.random.RandomState):
-            self.random_state = np.random.RandomState(self.random_state)
-        self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
-        self.scores = None
-
-    def query(self, X, y, batch_size, candidates, **kwargs):
-        if self.scores is None:
-            gnn_features_std = kwargs['gnn_features_std']
-            gnn_features_num = kwargs['gnn_features_num']
-            gnn_features_ohe = kwargs['gnn_features_ohe']
-            gnn_features = gnn_features_std+gnn_features_num+gnn_features_ohe
-            data_df_full = kwargs['data_df_full']
-            relationships = kwargs['relationships']
-            source_col_label = kwargs['source_col_label']
-            target_col_label = kwargs['target_col_label']
-            directed = kwargs['directed']
-            gnn_feature_df = data_df_full[gnn_features].copy()
-            if len(gnn_features_std) > 0:
-                gnn_feature_df[gnn_features_std] = StandardScaler().fit_transform(gnn_feature_df[gnn_features_std])
-            pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(kwargs['labels_df_full']))
-            # Standardize features
-            if not directed:
-                pyg_graph.edge_index = to_undirected(pyg_graph.edge_index)
-            gnn_model=methods[kwargs['gnn_model_name']](gpu=0, verbose=0)
-            gnn_model.fit(pyg_graph)
-            pred, score, prob = gnn_model.predict(
-                    pyg_graph,
-                    return_pred=True,
-                    return_prob=True,
-                    return_score=True)
-            score_df = pd.DataFrame(score, columns=['score'])
-            train_score = score_df['score'] 
-            self.scores = train_score.apply(active_learning_cost_func_types[kwargs['vectorization_function']]).to_numpy()
-        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=self.scores[kwargs['train_idxes']])
-        return query_idx 
-class USPlusGNN:
-    def __init__(self, random_state):
-        self.random_state = random_state
-        if not isinstance(self.random_state, np.random.RandomState):
-            self.random_state = np.random.RandomState(self.random_state)
-        self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
-        self.probs = None
-
-    def query(self, X, y, batch_size, candidates, **kwargs):
-        if self.probs is None:
-            gnn_features_std = kwargs['gnn_features_std']
-            gnn_features_num = kwargs['gnn_features_num']
-            gnn_features_ohe = kwargs['gnn_features_ohe']
-            gnn_features = gnn_features_std+gnn_features_num+gnn_features_ohe
-            data_df_full = kwargs['data_df_full']
-            relationships = kwargs['relationships']
-            source_col_label = kwargs['source_col_label']
-            target_col_label = kwargs['target_col_label']
-            directed = kwargs['directed']
-            gnn_feature_df = data_df_full[gnn_features].copy()
-            if len(gnn_features_std) > 0:
-                gnn_feature_df[gnn_features_std] = StandardScaler().fit_transform(gnn_feature_df[gnn_features_std])
-            pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(kwargs['labels_df_full']))
-            # Standardize features
-            if not directed:
-                pyg_graph.edge_index = to_undirected(pyg_graph.edge_index)
-            gnn_model=methods[kwargs['gnn_model_name']](gpu=0, verbose=0)
-            gnn_model.fit(pyg_graph)
-            pred, score, prob = gnn_model.predict(
-                    pyg_graph,
-                    return_pred=True,
-                    return_prob=True,
-                    return_score=True)
-            prob_df = pd.DataFrame(prob, columns=['prob'])
-            train_probs = prob_df['prob'] 
-            self.probs = train_probs.apply(active_learning_cost_func_types[kwargs['vectorization_function']]).to_numpy()
-        query_idx =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates, fit_clf=kwargs['fit_clf'], utility_weight=self.probs[kwargs['train_idxes']])
-        return query_idx 
-
-        return query_idx 
-class RandomSampler:
-    def __init__(self, random_state):
-        self.random_state = random_state
-        if not isinstance(self.random_state, np.random.RandomState):
-            self.random_state = np.random.RandomState(self.random_state)
-
-    def query(self, X, y, batch_size, candidates, **kwargs):
-        query_idx = self.random_state.choice(candidates, size=batch_size, replace=False)
-        return query_idx 
     
 active_learning_sampling_strategies = {
         'uncertainty_sampling_entropy': US,
@@ -180,25 +82,6 @@ active_learning_cost_func_types = {
         'entropy': lambda p_1: np.nan_to_num(-(np.log(p_1)*p_1 + (1-p_1)*np.log(1-p_1)))
         }
 
-methods = {
-        'LR': LR,
-        'LR_std': LR_std,
-        'SVM': SVM,
-        'SVM_std': SVM_std,
-        'RF': RF,
-        'RF_std': RF_std,
-        'isolation_forest': isolation_forest_method,
-        'isolation_forest_std': isolation_forest_method_std,
-        'lof_std': lof_std,
-        'ranking': direct_softmax,
-        'OSVM': OSVM,
-        'OSVM_std': OSVM_std,
-        'reverse_ranking': direct_softmax_inv,
-        'CoLA': partial(CoLA),
-        'GAE': partial(GAE),
-        'GAE_s': partial(GAE, recon_s=True),
-        'XGB_std': XGB_std,
-        }
 gnn_methods = ['CoLA', 'GAE', 'GAE_s']
 
 parser = argparse.ArgumentParser(description='Description of your program')
@@ -439,18 +322,18 @@ if na_cols[na_cols==True].shape[0] > 0:
     data_df = data_df.fillna(0)
 
 # Re-number nodes
-data_df = data_df.sort_values(by=[entity_id_col_label]).reset_index(drop=True)
-idxes = data_df.index.tolist()
+data_df_Inum_id = data_df.sort_values(by=[entity_id_col_label]).reset_index(drop=True)
+num_id = data_df_Inum_id.index.tolist()
 if not edge_classification:
-    vertex_to_id_map = data_df[entity_id_col_label].reset_index().set_index(entity_id_col_label).to_dict()['index']
+    node_id_to_num_id_map = data_df_Inum_id[entity_id_col_label].reset_index().set_index(entity_id_col_label).to_dict()['index']
 else:
-    vertex_to_id_map = nodes[node_id_col_name].reset_index().set_index(node_id_col_name).to_dict()['index']
-relationships[source_col_label] = relationships[source_col_label].map(vertex_to_id_map)
-relationships[target_col_label] = relationships[target_col_label].map(vertex_to_id_map)
+    node_id_to_num_id_map = nodes[node_id_col_name].reset_index().set_index(node_id_col_name).to_dict()['index']
+relationships[source_col_label] = relationships[source_col_label].map(node_id_to_num_id_map)
+relationships[target_col_label] = relationships[target_col_label].map(node_id_to_num_id_map)
 
 ##### Cluster
-cluster_membership = active_learning_clustering(relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, data_df=data_df, num_communities=2, directed=True)
-active_learning_sampling_strategy_kwargs['cluster_membership'] = cluster_membership
+cluster_membership_Inum_id = active_learning_clustering(relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, data_df_Inum_id=data_df_Inum_id, num_communities=2, directed=True)
+active_learning_sampling_strategy_kwargs['cluster_membership_Inum_id'] = cluster_membership_Inum_id
 #####
 
 first_iteration = True
@@ -473,15 +356,15 @@ for sub_features in feature_sets:
     sub_features = flatten(sub_features)
     print(f"{method_name}, {sub_features}, std cols: {std_cols}, cat cols: {cat_cols}")
     stats = []
-    labels_df = turn_to_ndarray(data_df[LABEL_COL])
+    labels_df_Inum_id = turn_to_ndarray(data_df_Inum_id[LABEL_COL])
     if len(cat_cols)>0:
         print("Warning: GNN does not process categorical features. Ignoring categorical features ...")
     # Making GNN graph object
     gnn_features = [f for f in sub_features if f not in cat_cols_names]
-    gnn_feature_df = data_df[gnn_features].copy()
+    gnn_features_df_Inum_id = data_df_Inum_id[gnn_features].copy()
     if len(std_cols_names) > 0:
-        gnn_feature_df[std_cols_names] = StandardScaler().fit_transform(gnn_feature_df[std_cols_names])
-    pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_feature_df[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df))
+        gnn_features_df_Inum_id[std_cols_names] = StandardScaler().fit_transform(gnn_features_df_Inum_id[std_cols_names])
+    pyg_graph = Data(edge_index=torch.tensor(relationships[[source_col_label,target_col_label]].to_numpy().T), x=torch.tensor(gnn_features_df_Inum_id[gnn_features].to_numpy(), dtype=torch.float), y=torch.tensor(labels_df_Inum_id))
     if not directed:
         pyg_graph.edge_index = to_undirected(pyg_graph.edge_index)
     train_test_random_state = np.random.RandomState(train_test_seed)
@@ -492,91 +375,91 @@ for sub_features in feature_sets:
         ulscores_files = os.listdir(active_learning_ulscores_location) 
         ulscores_file = ulscores_files[train_test_seed%len(ulscores_files)]
         ulscores = pd.read_csv(os.path.join(active_learning_ulscores_location, ulscores_file))
-        data_df = data_df.drop(columns=[active_learning_score_feature]).merge(ulscores, on=entity_id_col_label)
+        data_df_Inum_id = data_df_Inum_id.drop(columns=[active_learning_score_feature]).merge(ulscores, on=entity_id_col_label)
     perturb_random_state = np.random.RandomState(perturb_seed)
     if train_test_mask_col_label is None:
-        X_train_idxes, X_test_idxes, y_train, y_test = train_test_split(idxes, labels_df, test_size=test_size, stratify=labels_df, random_state=train_test_random_state)
+        X_train_num_id_Itrain_id, X_test_num_id_Itest_id, y_train_Itrain_id, y_test_Itest_id = train_test_split(num_id, labels_df_Inum_id, test_size=test_size, stratify=labels_df_Inum_id, random_state=train_test_random_state)
     else:
-        X_train_idxes = data_df[data_df[train_test_mask_col_label] != 2].index.tolist()
-        X_test_idxes = data_df[data_df[train_test_mask_col_label] == 2].index.tolist()
+        X_train_num_id_Itrain_id = data_df_Inum_id[data_df_Inum_id[train_test_mask_col_label] != 2].index.tolist()
+        X_test_num_id_Itest_id = data_df_Inum_id[data_df_Inum_id[train_test_mask_col_label] == 2].index.tolist()
         # ORDERED ACCORDING TO X_TRAIN_IDX
-        y_train = labels_df[X_train_idxes]
-        y_test = labels_df[X_test_idxes]
+        y_train_Itrain_id = labels_df_Inum_id[X_train_num_id_Itrain_id]
+        y_test_Itest_id = labels_df_Inum_id[X_test_num_id_Itest_id]
     if path_to_save_test_idx is not None:
-        np.save(path_to_save_test_idx, X_test_idxes)
+        np.save(path_to_save_test_idx, X_test_num_id_Itest_id)
     aggregated_labeling_cost = 0
     if not gnn:
-        X_train_full, X_test_full, y_train, y_test = data_df.loc[X_train_idxes], data_df.loc[X_test_idxes], labels_df[X_train_idxes], labels_df[X_test_idxes]
+        X_train_full_Itrain_id, X_test_full_Itest_id, y_train_Itrain_id, y_test_Itest_id = data_df_Inum_id.loc[X_train_num_id_Itrain_id], data_df_Inum_id.loc[X_test_num_id_Itest_id], labels_df_Inum_id[X_train_num_id_Itrain_id], labels_df_Inum_id[X_test_num_id_Itest_id]
     ## Perturb
     if perturb_strategy is not None:
-        perturbed_y_train = perturb_strategy(X_train=X_train_full, y_train=y_train, perturb_count=perturb_count, random_state=perturb_random_state, perturb_error_prob=perturb_error_prob)
+        perturbed_y_train = perturb_strategy(X_train_Itrain_id=X_train_full_Itrain_id, y_train_Itrain_id=y_train_Itrain_id, perturb_count=perturb_count, random_state=perturb_random_state, perturb_error_prob=perturb_error_prob)
     else:
-        perturbed_y_train = y_train.copy()
+        perturbed_y_train = y_train_Itrain_id.copy()
     if active_learning:
         if active_learning_oracle_error_prob_func_count_conditional  is not None:
-            active_learning_oracle_error_prob_func_count_conditional_f = partial(active_learning_oracle_error_prob_func_count_conditional_f, node_id_to_value={node_id: value for node_id, value in zip(data_df[entity_id_col_label], data_df[active_learning_oracle_error_prob_func_count_conditional_column])}, value=active_learning_oracle_error_prob_func_count_conditional_degree_limit) 
+            active_learning_oracle_error_prob_func_count_conditional_f = partial(active_learning_oracle_error_prob_func_count_conditional_f, node_id_to_value={node_id: value for node_id, value in zip(data_df_Inum_id[entity_id_col_label], data_df_Inum_id[active_learning_oracle_error_prob_func_count_conditional_column])}, value=active_learning_oracle_error_prob_func_count_conditional_degree_limit) 
         else:
             active_learning_oracle_error_prob_func_count_conditional_f = None
         # Initial data labeling
-        y_revealed = active_learning_initial_label_strategy(y_train, data_df=X_train_full, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
+        y_train_revealed_Itrain_id = active_learning_initial_label_strategy(y_train_Itrain_id, data_df_Inum_id=X_train_full_Itrain_id, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
         # sampling strategy
         qs_random_state = np.random.RandomState()
         qs_random_state.set_state(train_test_random_state.get_state())
         qs = active_learning_sampling_strategy(random_state=qs_random_state)
         # training 
-        #clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df))
-        co_clf = SklearnClassifier(method(None, None, None, None, std_cols, cat_cols, random_state=ml_method_random_state, class_weight=class_weight, return_model_only=True), classes=np.unique(labels_df))
+        #clf = SklearnClassifier(RandomForestClassifier(), classes=np.unique(labels_df_Inum_id))
+        co_clf = SklearnClassifier(method(None, None, None, None, std_cols, cat_cols, random_state=ml_method_random_state, class_weight=class_weight, return_model_only=True), classes=np.unique(labels_df_Inum_id))
         cc_clf = None
-        X_train = turn_to_ndarray(X_train_full[sub_features])
-        X_test = turn_to_ndarray(X_test_full[sub_features])
+        X_train_Itrain_id = turn_to_ndarray(X_train_full_Itrain_id[sub_features])
+        X_test = turn_to_ndarray(X_test_full_Itest_id[sub_features])
         X_train_cc = None
-        # candidates is node locations in the X_train_full array NOT their node_id or even their renamed node_id (i.e. index)
-        candidates = set(list(range(y_revealed.shape[0])))
-        def reached_total_cycles(t, candidates):
+        # candidates_train_id_set_INONE is node locations in the X_train_full_Itrain_id array NOT their node_id or even their renamed node_id (i.e. index)
+        candidates_train_id_set_INON = set(list(range(y_train_revealed_Itrain_id.shape[0])))
+        def reached_total_cycles(t, candidates_train_id_set_INON):
             return t >= active_learning_cycles
-        def candidates_is_empty(t, candidates):
-            return len(candidates) == 0
+        def candidates_is_empty(t, candidates_train_id_set_INON):
+            return len(candidates_train_id_set_INON) == 0
         if active_learning_cycles == -1:
             termination_condition=candidates_is_empty
         else:
             termination_condition = reached_total_cycles
         t = 0
         cu_oracle_total_errors, cu_oracle_zero_to_one_errors, cu_oracle_one_to_zero_errors, cu_oracle_zero_queries, cu_oracle_one_queries = 0, 0, 0, 0, 0
-        while not termination_condition(t, candidates):
+        while not termination_condition(t, candidates_train_id_set_INON):
             s = time()
-            cand_list = list(candidates)
+            candidates_train_id_list_INON = list(candidates_train_id_set_INON)
             if active_learning_cost_feature is not None:
-                cost = X_train_full[active_learning_cost_feature]
+                cost = X_train_full_Itrain_id[active_learning_cost_feature]
                 vec_func = np.vectorize(active_learning_cost_func)
                 applied_cost = vec_func(cost)
             else:
                 cost = None
                 applied_cost = None
-            query_idx = qs.query(X=X_train, y=y_revealed, clf=co_clf, batch_size=active_learning_batch_size, candidates=cand_list, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_full=data_df, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, train_idxes=X_train_idxes, labels_df_full=labels_df, vertex_to_id_map=vertex_to_id_map, methods=methods, directed=directed, vectorization_functions=active_learning_cost_func_types,active_learning_cost_feature=active_learning_cost_feature, cc_clf=cc_clf, X_cc_train=X_train_cc, num_classes=np.unique(labels_df).shape[0], **active_learning_sampling_strategy_kwargs)
+            query_train_id_Iquery_id = qs.query(X=X_train_Itrain_id, y=y_train_revealed_Itrain_id, clf=co_clf, batch_size=active_learning_batch_size, candidates_train_id_list_INON=candidates_train_id_list_INON, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_Inum_id=data_df_Inum_id, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, X_train_num_id_Itrain_id=X_train_num_id_Itrain_id, labels_df_full=labels_df_Inum_id, node_id_to_num_id_map=node_id_to_num_id_map, methods=methods, directed=directed, vectorization_functions=active_learning_cost_func_types,active_learning_cost_feature=active_learning_cost_feature, cc_clf=cc_clf, X_cc_train=X_train_cc, num_classes=np.unique(labels_df_Inum_id).shape[0], **active_learning_sampling_strategy_kwargs)
             if active_learning_cost_feature is not None:
-                labeling_cost = X_train_full.iloc[query_idx][active_learning_cost_feature].sum()
+                labeling_cost = X_train_full_Itrain_id.iloc[query_train_id_Iquery_id][active_learning_cost_feature].sum()
                 aggregated_labeling_cost += labeling_cost
             else:
                 labeling_cost = None
 
-            y_changed, oracle_zero_queries, oracle_one_queries, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train, query_idx, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full, entity_id_col_label=entity_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min, active_learning_oracle_error_prob_alpha=active_learning_oracle_error_prob_alpha, active_learning_oracle_error_prob_depth=active_learning_oracle_error_prob_depth, source_col_label=source_col_label, target_col_label=target_col_label, relationships=relationships, vertex_to_id_map=vertex_to_id_map, active_learning_oracle_error_prob_func_count_conditional=active_learning_oracle_error_prob_func_count_conditional_f)
-            y_revealed[query_idx] = y_changed
+            y_changed_Iquery_id, oracle_zero_queries, oracle_one_queries, oracle_zero_to_one_errors, oracle_one_to_zero_errors, oracle_total_errors, queried_node_ids, queried_node_probs, selected_node_idx = active_learning_oracle_strategy(y_train_Itrain_id, query_train_id_Iquery_id, active_learning_oracle_error_prob=active_learning_oracle_error_prob, active_learning_oracle_error_prob_map=active_learning_oracle_error_prob_map, active_learning_oracle_error_prob_feature=active_learning_oracle_error_prob_feature, full_features=X_train_full_Itrain_id, entity_id_col_label=entity_id_col_label,active_learning_oracle_error_prob_func=active_learning_oracle_error_prob_func, active_learning_oracle_error_prob_func_constant=active_learning_oracle_error_prob_func_constant, active_learning_oracle_error_prob_func_scaler=active_learning_oracle_error_prob_func_scaler, active_learning_oracle_error_prob_func_max =active_learning_oracle_error_prob_func_max, active_learning_oracle_error_prob_func_min =active_learning_oracle_error_prob_func_min, active_learning_oracle_error_prob_alpha=active_learning_oracle_error_prob_alpha, active_learning_oracle_error_prob_depth=active_learning_oracle_error_prob_depth, source_col_label=source_col_label, target_col_label=target_col_label, relationships=relationships, node_id_to_num_id_map=node_id_to_num_id_map, active_learning_oracle_error_prob_func_count_conditional=active_learning_oracle_error_prob_func_count_conditional_f)
+            y_train_revealed_Itrain_id[query_train_id_Iquery_id] = y_changed_Iquery_id
             cu_oracle_total_errors+=oracle_total_errors
             cu_oracle_zero_to_one_errors+=oracle_zero_to_one_errors
             cu_oracle_one_to_zero_errors+=oracle_one_to_zero_errors
             cu_oracle_zero_queries += oracle_zero_queries
             cu_oracle_one_queries += oracle_one_queries
             if not active_learning_repeat_samples:
-                candidates -= set(query_idx)
+                candidates_train_id_set_INON -= set(query_train_id_Iquery_id)
             # Train CO
             if active_learning_partial_fit :
-                co_clf.partial_fit(X_train, y_revealed)
+                co_clf.partial_fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
             else:
-                co_clf.fit(X_train, y_revealed)
+                co_clf.fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
             # Find interm labels
-            y_interm_I =  interm_label(data_df, co_clf, y_revealed, X_train_idxes, sub_features=sub_features)
+            y_interm_I =  interm_label(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
             # Aggregate data using interm labels
-            data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df, y_interm_I=y_interm_I, num_classes = np.unique(labels_df).shape[0])
+            data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_I=y_interm_I, num_classes = np.unique(labels_df_Inum_id).shape[0])
             sub_features_cc = sub_features+agg_features_names
 
             std_cols_cc = [i for i, col in enumerate(sub_features_cc) if col in std_feature_columns or col in agg_features_names]
@@ -584,21 +467,21 @@ for sub_features in feature_sets:
             cat_cols_cc = [i for i, col in enumerate(sub_features_cc) if col in categorical_feature_columns]
             cat_cols_names_cc = [col for _, col in enumerate(sub_features_cc) if col in categorical_feature_columns]
             # Fit CC
-            X_train_cc = turn_to_ndarray(data_df_agg_I.loc[X_train_idxes, sub_features_cc])
-            X_test_cc = turn_to_ndarray(data_df_agg_I.loc[X_test_idxes, sub_features_cc])
+            X_train_cc = turn_to_ndarray(data_df_agg_I.loc[X_train_num_id_Itrain_id, sub_features_cc])
+            X_test_cc = turn_to_ndarray(data_df_agg_I.loc[X_test_num_id_Itest_id, sub_features_cc])
             if cc_clf is None:
-                cc_clf = SklearnClassifier(method(None, None, None, None, std_cols_cc, cat_cols_cc, random_state=ml_method_random_state, class_weight=class_weight, return_model_only=True), classes=np.unique(labels_df))
-            cc_clf.fit(X_train_cc, y_revealed)
+                cc_clf = SklearnClassifier(method(None, None, None, None, std_cols_cc, cat_cols_cc, random_state=ml_method_random_state, class_weight=class_weight, return_model_only=True), classes=np.unique(labels_df_Inum_id))
+            cc_clf.fit(X_train_cc, y_train_revealed_Itrain_id)
             # log
             if log is not None and t%log_freq == 0:
                 y_prob = y_score = cc_clf.predict_proba(X_test_cc)[:, 1]
                 y_pred = cc_clf.predict(X_test_cc)
-                interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
+                interm_stats = evaluate_predictions(y_true=y_test_Itest_id, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
                 interm_stats = {key: float(val) for key, val in interm_stats.items()}
                 e = time()
                 vars_args = vars(args)
-                if 'cluster_membership' in vars_args['active_learning_sampling_strategy_kwargs'].keys():
-                    del vars_args['active_learning_sampling_strategy_kwargs']['cluster_membership']
+                if 'cluster_membership_Inum_id' in vars_args['active_learning_sampling_strategy_kwargs'].keys():
+                    del vars_args['active_learning_sampling_strategy_kwargs']['cluster_membership_Inum_id']
                 log_output = interm_stats | vars_args
                 log_output['cycle'] = t
                 log_output['labeling_cost'] = labeling_cost
@@ -623,11 +506,11 @@ for sub_features in feature_sets:
             t+=1
 
         # Find interm labels
-        y_interm_I =  interm_label(data_df, co_clf, y_revealed, X_train_idxes, sub_features=sub_features)
+        y_interm_I =  interm_label(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
         # Aggregate data using interm labels
-        data_df_agg_I, agg_features_names = aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df, y_interm_I=y_interm_I, num_classes = np.unique(labels_df).shape[0])
+        data_df_agg_I, agg_features_names = aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_I=y_interm_I, num_classes = np.unique(labels_df_Inum_id).shape[0])
         sub_features_cc = sub_features+agg_features_names
-        X_test_cc = turn_to_ndarray(data_df_agg_I.loc[X_test_idxes, sub_features_cc])
+        X_test_cc = turn_to_ndarray(data_df_agg_I.loc[X_test_num_id_Itest_id, sub_features_cc])
         y_prob = y_score = cc_clf.predict_proba(X_test_cc)[:, 1]
         y_pred = cc_clf.predict(X_test_cc)
         if path_to_save_model is not None:
@@ -643,26 +526,26 @@ for sub_features in feature_sets:
                     return_prob=True,
                     return_score=True)
 
-            y_true = y_test
-            y_score = score[X_test_idxes]
-            y_pred = pred[X_test_idxes]
-            y_prob = prob[X_test_idxes]
+            y_true = y_test_Itest_id
+            y_score = score[X_test_num_id_Itest_id]
+            y_pred = pred[X_test_num_id_Itest_id]
+            y_prob = prob[X_test_num_id_Itest_id]
             if first_iteration:
                 first_iteration = False
                 if save_anomaly_scores is not None:
-                    id_to_vertex_map = {v: k for k, v in vertex_to_id_map.items()}
+                    id_to_vertex_map = {v: k for k, v in node_id_to_num_id_map.items()}
                     anomaly_score_df = pd.DataFrame([(id_to_vertex_map[i], a_score.item()) for i, a_score in enumerate(score)], columns=[entity_id_col_label, 'anomaly_scores'])
                     anomaly_score_df.to_csv(save_anomaly_scores, index=False)
                     
         else:
-            y_prob, y_pred = method(X_train_full[sub_features], X_test_full[sub_features], perturbed_y_train, y_test, std_cols, cat_cols, random_state=ml_method_random_state, class_weight = class_weight )
+            y_prob, y_pred = method(X_train_full_Itrain_id[sub_features], X_test_full_Itest_id[sub_features], perturbed_y_train, y_test_Itest_id, std_cols, cat_cols, random_state=ml_method_random_state, class_weight = class_weight )
         if log is not None:
-            interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
+            interm_stats = evaluate_predictions(y_true=y_test_Itest_id, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
             interm_stats = {key: float(val) for key, val in interm_stats.items()}
             e = time()
             vars_args = vars(args)
-            if 'cluster_membership' in vars_args['active_learning_sampling_strategy_kwargs'].keys():
-                del vars_args['active_learning_sampling_strategy_kwargs']['cluster_membership']
+            if 'cluster_membership_Inum_id' in vars_args['active_learning_sampling_strategy_kwargs'].keys():
+                del vars_args['active_learning_sampling_strategy_kwargs']['cluster_membership_Inum_id']
             log_output = interm_stats | vars_args
             with open(log, 'a') as fout:
                 fout.write(json.dumps(log_output)+'\n')
