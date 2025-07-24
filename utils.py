@@ -15,6 +15,7 @@ from urllib import request
 from sklearn.metrics import roc_auc_score, precision_score, recall_score, confusion_matrix, accuracy_score, f1_score
 
 from blacklist_opensanctions import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes, generate_blacklist_from_config
+import torch
 
 active_learning_cost_func_types = {
         'nop': lambda x: 1,
@@ -22,6 +23,41 @@ active_learning_cost_func_types = {
         'entropy': lambda p_1: np.nan_to_num(-(np.log(p_1)*p_1 + (1-p_1)*np.log(1-p_1)))
         }
 
+def kl_divergence(p, q, epsilon=1e-10):
+    """
+    Calculate KL divergence D(P||Q) for discrete distributions.
+    
+    Parameters:
+    -----------
+    p : numpy.ndarray
+        Array of shape (n, c) where each row is a probability distribution
+    q : numpy.ndarray
+        Array of shape (n, c) where each row is a probability distribution
+    epsilon : float
+        Small value to avoid log(0) errors
+        
+    Returns:
+    --------
+    numpy.ndarray
+        Array of shape (n,) containing KL divergence for each row
+    """
+    # Add epsilon to avoid log(0)
+    p = np.clip(p, epsilon, 1)
+    q = np.clip(q, epsilon, 1)
+    
+    # Normalize to ensure valid probability distributions
+    p = p / p.sum(axis=1, keepdims=True)
+    q = q / q.sum(axis=1, keepdims=True)
+    
+    # Calculate KL divergence: sum(p * log(p/q))
+    kl = np.sum(p * np.log(p / q), axis=1)
+    
+    return kl
+
+def bi_entropy(y_preds, y_probs, num_classes):
+    kl_pq = kl_divergence(y_probs[0], y_probs[1])
+    kl_qp = kl_divergence(y_probs[1], y_probs[0])
+    return kl_pq+kl_qp
 def alfnet_disagreement(y_preds, y_probs, num_classes):
     num_nodes = y_preds[0].shape[0]
     #pred_matrix = np.stack(y_preds, axis=1)
@@ -35,7 +71,8 @@ def alfnet_disagreement(y_preds, y_probs, num_classes):
 
 
 disagreement_functions  = {
-        'alfnet': alfnet_disagreement
+        'alfnet': alfnet_disagreement,
+        'bi_entropy': bi_entropy
         }
 
 SOURCES_PREFIX=['Bahamas Leaks', 'Offshore Leaks', 'Panama Papers', 'Pandora Papers', 'Paradise Papers']
