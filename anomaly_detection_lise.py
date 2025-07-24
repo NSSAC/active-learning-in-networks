@@ -596,7 +596,10 @@ for sub_features in feature_sets:
                 interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
                 interm_stats = {key: float(val) for key, val in interm_stats.items()}
                 e = time()
-                log_output = interm_stats | vars(args)
+                vars_args = vars(args)
+                if 'cluster_membership' in vars_args['active_learning_sampling_strategy_kwargs'].keys():
+                    del vars_args['active_learning_sampling_strategy_kwargs']['cluster_membership']
+                log_output = interm_stats | vars_args
                 log_output['cycle'] = t
                 log_output['labeling_cost'] = labeling_cost
                 log_output['aggregated_labeling_cost'] = aggregated_labeling_cost 
@@ -657,7 +660,10 @@ for sub_features in feature_sets:
             interm_stats = evaluate_predictions(y_true=y_test, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
             interm_stats = {key: float(val) for key, val in interm_stats.items()}
             e = time()
-            log_output = interm_stats | vars(args)
+            vars_args = vars(args)
+            if 'cluster_membership' in vars_args['active_learning_sampling_strategy_kwargs'].keys():
+                del vars_args['active_learning_sampling_strategy_kwargs']['cluster_membership']
+            log_output = interm_stats | vars_args
             with open(log, 'a') as fout:
                 fout.write(json.dumps(log_output)+'\n')
     """

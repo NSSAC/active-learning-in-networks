@@ -16,6 +16,8 @@ from sklearn.metrics import roc_auc_score, precision_score, recall_score, confus
 
 from blacklist_opensanctions import generate_blacklist_from_opensanctions, apply_blacklist_to_nodes, generate_blacklist_from_config
 import torch
+from scipy.stats import entropy
+from scipy.spatial.distance import jensenshannon
 
 active_learning_cost_func_types = {
         'nop': lambda x: 1,
@@ -23,44 +25,88 @@ active_learning_cost_func_types = {
         'entropy': lambda p_1: np.nan_to_num(-(np.log(p_1)*p_1 + (1-p_1)*np.log(1-p_1)))
         }
 
-def kl_divergence(p, q, epsilon=1e-10):
-    """
-    Calculate KL divergence D(P||Q) for discrete distributions.
-    
-    Parameters:
-    -----------
-    p : numpy.ndarray
-        Array of shape (n, c) where each row is a probability distribution
-    q : numpy.ndarray
-        Array of shape (n, c) where each row is a probability distribution
-    epsilon : float
-        Small value to avoid log(0) errors
-        
-    Returns:
-    --------
-    numpy.ndarray
-        Array of shape (n,) containing KL divergence for each row
-    """
-    # Add epsilon to avoid log(0)
-    p = np.clip(p, epsilon, 1)
-    q = np.clip(q, epsilon, 1)
-    
-    # Normalize to ensure valid probability distributions
-    p = p / p.sum(axis=1, keepdims=True)
-    q = q / q.sum(axis=1, keepdims=True)
-    
-    # Calculate KL divergence: sum(p * log(p/q))
-    kl = np.sum(p * np.log(p / q), axis=1)
-    
-    return kl
 
-def bi_entropy_avg(y_preds, y_probs, num_classes):
-    kl_pq = kl_divergence(y_probs[0], y_probs[1])
-    kl_qp = kl_divergence(y_probs[1], y_probs[0])
-    return (kl_pq+kl_qp)/2
+#def entropy(p, base=2, epsilon=1e-10):
+#    """
+#    Calculate Shannon entropy for discrete distributions.
+#    
+#    Parameters:
+#    -----------
+#    p : numpy.ndarray
+#        Array of shape (n, c) where each row is a probability distribution
+#    base : float
+#        Logarithm base (2 for bits, e for nats, 10 for dits)
+#    epsilon : float
+#        Small value to avoid log(0) errors
+#        
+#    Returns:
+#    --------
+#    numpy.ndarray
+#        Array of shape (n,) containing entropy for each row
+#    """
+#    # Clip to avoid log(0)
+#    p = np.clip(p, epsilon, 1)
+#    
+#    # Normalize to ensure valid probability distributions
+#    p = p / p.sum(axis=1, keepdims=True)
+#    
+#    # Calculate entropy: -sum(p * log(p))
+#    if base == 2:
+#        entropy_values = -np.sum(p * np.log2(p), axis=1)
+#    elif base == np.e:
+#        entropy_values = -np.sum(p * np.log(p), axis=1)
+#    elif base == 10:
+#        entropy_values = -np.sum(p * np.log10(p), axis=1)
+#    else:
+#        entropy_values = -np.sum(p * np.log(p) / np.log(base), axis=1)
+#    
+#    return entropy_values
+
+#def kl_divergence(p, q, epsilon=1e-12):
+#    """
+#    Calculate KL divergence D(P||Q) for discrete distributions.
+#    
+#    Parameters:
+#    -----------
+#    p : numpy.ndarray
+#        Array of shape (n, c) where each row is a probability distribution
+#    q : numpy.ndarray
+#        Array of shape (n, c) where each row is a probability distribution
+#    epsilon : float
+#        Small value to avoid log(0) errors
+#        
+#    Returns:
+#    --------
+#    numpy.ndarray
+#        Array of shape (n,) containing KL divergence for each row
+#    """
+#    # Add epsilon to avoid log(0)
+#    p = np.clip(p, epsilon, 1)
+#    q = np.clip(q, epsilon, 1)
+#    
+#    # Normalize to ensure valid probability distributions
+#    p = p / p.sum(axis=1, keepdims=True)
+#    q = q / q.sum(axis=1, keepdims=True)
+#    
+#    # Calculate KL divergence: sum(p * log(p/q))
+#    kl = np.sum(p * np.log(p / q), axis=1)
+#    
+#    return kl
+
+def bi_entropy_avg_entropy_scaled(y_preds, y_probs, num_classes):
+    #kl_pq = kl_divergence(y_probs[0], y_probs[1])
+    #kl_qp = kl_divergence(y_probs[1], y_probs[0])
+    pq_entropy = entropy(y_probs[0], y_probs[1], axis=1)
+    qp_entropy = entropy(y_probs[1], y_probs[0], axis=1)
+    p_entropy = entropy(y_probs[0], axis=1)
+    q_entropy = entropy(y_probs[1], axis=1)
+    return (pq_entropy+qp_entropy)/2 + (p_entropy+q_entropy)/2
+
+def jensenshannon_metric(y_preds, y_probs, num_classes):
+    return jensenshannon(y_probs[0], y_probs[1], axis=1)
 def bi_entropy(y_preds, y_probs, num_classes):
-    kl_pq = kl_divergence(y_probs[0], y_probs[1])
-    kl_qp = kl_divergence(y_probs[1], y_probs[0])
+    kl_pq = entropy(y_probs[0], y_probs[1], axis=1)
+    kl_qp = entropy(y_probs[1], y_probs[0], axis=1)
     return kl_pq+kl_qp
 def alfnet_disagreement(y_preds, y_probs, num_classes):
     num_nodes = y_preds[0].shape[0]
@@ -77,7 +123,8 @@ def alfnet_disagreement(y_preds, y_probs, num_classes):
 disagreement_functions  = {
         'alfnet': alfnet_disagreement,
         'bi_entropy': bi_entropy,
-        'bi_entropy_avg': bi_entropy_avg,
+        'jensenshannon': jensenshannon_metric,
+        'bi_entropy_avg_entropy_scaled': bi_entropy_avg_entropy_scaled,
         }
 
 SOURCES_PREFIX=['Bahamas Leaks', 'Offshore Leaks', 'Panama Papers', 'Pandora Papers', 'Paradise Papers']
@@ -1071,11 +1118,19 @@ class AlfNet:
             # Sample from nodes based on disagreement
             if disagreement_scores.sum() != 0:
                 disagreement_probs = disagreement_scores/disagreement_scores.sum()
+                assert((disagreement_probs<0).sum() == 0)
+                # candidates is an array containing the locations of candidates in the X matrix
+                # candidate_idx is the index of the selected candidates in the candidate array
+                non_zero_probs = np.argwhere(disagreement_probs > 0)
+                zero_probs = np.argwhere(disagreement_probs == 0)
+                if non_zero_probs.shape[0] < batch_size:
+                    candidate_idx = np.concatenate([non_zero_probs,
+                        self.random_state.choice(zero_probs, size=batch_size-non_zero_probs.shape[0], replace=False)])
+                else:
+                    candidate_idx = self.random_state.choice(len(candidates), size=batch_size, p = disagreement_probs, replace=False)
+
             else:
-                disagreement_probs = None
-            # candidates is an array containing the locations of candidates in the X matrix
-            # candidate_idx is the index of the selected candidates in the candidate array
-            candidate_idx = self.random_state.choice(len(candidates), size=batch_size, p = disagreement_probs, replace=False)
+                candidate_idx = self.random_state.choice(len(candidates), size=batch_size, replace=False)
             query_idx = np.array(candidates)[candidate_idx]
 
         return query_idx
