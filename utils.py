@@ -117,7 +117,8 @@ def alfnet_disagreement(y_preds, y_probs, num_classes):
         for u in range(num_nodes):
             pred_counts[u, y_pred[u]]+=1
     pred_portions = pred_counts/len(y_preds)
-    disagreement_scores = pd.Series(pred_portions[:, 0]).apply(active_learning_cost_func_types['entropy']).to_numpy()
+    disagreement_scores = entropy(pred_portions, axis=1)
+    #disagreement_scores = pd.Series(pred_portions[:, 0]).apply(active_learning_cost_func_types['entropy']).to_numpy()
     return disagreement_scores 
 
 
@@ -1021,7 +1022,7 @@ class USPlusGNNTakeTwo:
         self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
         self.train_applied_cost = None
 
-    def query(self, X, y, batch_size, candidates_train_id_list_INON, **kwargs):
+    def query(self, X, y, batch_size, candidate_train_id_list_Icand_id, **kwargs):
         #relationships = kwargs['relationships']
         #source_col = kwargs['source_col_label']
         #target_col = kwargs['target_col_label']
@@ -1052,7 +1053,7 @@ class USPlusGNNTakeTwo:
         vec_func = np.vectorize(active_learning_cost_func)
         applied_cost = vec_func(score)
             #self.train_applied_cost = applied_cost[kwargs['train_idxes']]
-        query_train_id_Iquery_id =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates_train_id_list_INON, fit_clf=kwargs['fit_clf'], utility_weight=applied_cost)
+        query_train_id_Iquery_id =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidate_train_id_list_Icand_id, fit_clf=kwargs['fit_clf'], utility_weight=applied_cost)
         return query_train_id_Iquery_id 
 
 class US:
@@ -1062,8 +1063,8 @@ class US:
             self.random_state = np.random.RandomState(self.random_state)
         self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
 
-    def query(self, X, y, batch_size, candidates_train_id_list_INON, **kwargs):
-        query_train_id_Iquery_id =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates_train_id_list_INON, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
+    def query(self, X, y, batch_size, candidate_train_id_list_Icand_id, **kwargs):
+        query_train_id_Iquery_id =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidate_train_id_list_Icand_id, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
         return query_train_id_Iquery_id 
 class USPlusGNNScores:
     def __init__(self, random_state):
@@ -1073,7 +1074,7 @@ class USPlusGNNScores:
         self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
         self.scores = None
 
-    def query(self, X, y, batch_size, candidates_train_id_list_INON, **kwargs):
+    def query(self, X, y, batch_size, candidate_train_id_list_Icand_id, **kwargs):
         if self.scores is None:
             gnn_features_std = kwargs['gnn_features_std']
             gnn_features_num = kwargs['gnn_features_num']
@@ -1101,7 +1102,7 @@ class USPlusGNNScores:
             score_df = pd.DataFrame(score, columns=['score'])
             train_score = score_df['score'] 
             self.scores = train_score.apply(active_learning_cost_func_types[kwargs['vectorization_function']]).to_numpy()
-        query_train_id_Iquery_id =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates_train_id_list_INON, fit_clf=kwargs['fit_clf'], utility_weight=self.scores[kwargs['X_train_num_id_Itrain_id']])
+        query_train_id_Iquery_id =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidate_train_id_list_Icand_id, fit_clf=kwargs['fit_clf'], utility_weight=self.scores[kwargs['X_train_num_id_Itrain_id']])
         return query_train_id_Iquery_id 
 class USPlusGNN:
     def __init__(self, random_state):
@@ -1111,7 +1112,7 @@ class USPlusGNN:
         self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
         self.probs = None
 
-    def query(self, X, y, batch_size, candidates_train_id_list_INON, **kwargs):
+    def query(self, X, y, batch_size, candidate_train_id_list_Icand_id, **kwargs):
         if self.probs is None:
             gnn_features_std = kwargs['gnn_features_std']
             gnn_features_num = kwargs['gnn_features_num']
@@ -1139,7 +1140,7 @@ class USPlusGNN:
             prob_df = pd.DataFrame(prob, columns=['prob'])
             train_probs = prob_df['prob'] 
             self.probs = train_probs.apply(active_learning_cost_func_types[kwargs['vectorization_function']]).to_numpy()
-        query_train_id_Iquery_id =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidates_train_id_list_INON, fit_clf=kwargs['fit_clf'], utility_weight=self.probs[kwargs['X_train_num_id_Itrain_id']])
+        query_train_id_Iquery_id =self.us.query(X=X, y=y, clf=kwargs['clf'], batch_size=batch_size, candidates=candidate_train_id_list_Icand_id, fit_clf=kwargs['fit_clf'], utility_weight=self.probs[kwargs['X_train_num_id_Itrain_id']])
         return query_train_id_Iquery_id 
 
 class RandomSampler:
@@ -1148,8 +1149,8 @@ class RandomSampler:
         if not isinstance(self.random_state, np.random.RandomState):
             self.random_state = np.random.RandomState(self.random_state)
 
-    def query(self, X, y, batch_size, candidates_train_id_list_INON, **kwargs):
-        query_train_id_Iquery_id = self.random_state.choice(candidates_train_id_list_INON, size=batch_size, replace=False)
+    def query(self, X, y, batch_size, candidate_train_id_list_Icand_id, **kwargs):
+        query_train_id_Iquery_id = self.random_state.choice(candidate_train_id_list_Icand_id, size=batch_size, replace=False)
         return query_train_id_Iquery_id 
 
 class AlfNet:
@@ -1160,24 +1161,24 @@ class AlfNet:
         self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
         self.initialized = False
 
-    def query(self, X, y, batch_size, candidates_train_id_list_INON, **kwargs):
-        candidate_train_id_set = set(candidates_train_id_list_INON)
+    def query(self, X, y, batch_size, candidate_train_id_list_Icand_id, **kwargs):
+        candidate_train_id_set = set(candidate_train_id_list_Icand_id)
         if not self.initialized:
             self.initialized = True
-            self.membership = kwargs['cluster_membership_Inum_id'] # The index here is the numID of the node
+            self.membership_Inum_id = np.array(kwargs['cluster_membership_Inum_id']) # The index here is the numID of the node
             self.num_id_to_train_id = {num_id: train_id for train_id, num_id in enumerate(kwargs['X_train_num_id_Itrain_id'])}
             self.num_id_in_train = set(self.num_id_to_train_id .keys())
-            self.num_nodes = len(self.membership)
-            self.num_clusters = len(set(self.membership))
+            self.num_nodes = self.membership_Inum_id.shape[0]
+            self.num_clusters = len(set(self.membership_Inum_id))
             self.membership_sets = {cluster: set() for cluster in range(self.num_clusters)}
-            for num_id, cluster in enumerate(self.membership):
+            for num_id, cluster in enumerate(self.membership_Inum_id):
                 self.membership_sets[cluster].add(num_id)
             self.cluster_sizes = {cluster:len(self.membership_sets[cluster]) for cluster in range(self.num_clusters)}
             self.biggest_cluster = sorted([(c, size) for c, size in self.cluster_sizes.items()], key=lambda x: x[1], reverse=True)[0][0]
             
             query_train_id_Iquery_id = []
             # Pick clusters# stores, for each cluster, the number of training nodes in that cluster
-            cluster_lists = {cluster: np.array([self.num_id_to_subset_train_idx[num_id] for num_id in self.membership_sets[cluster] if num_id in self.num_id_in_train and self.num_id_to_train_id[num_id] in candidate_train_id_set]) for cluster in range(self.num_clusters)}
+            cluster_lists = {cluster: np.array([self.num_id_to_train_id[num_id] for num_id in self.membership_sets[cluster] if num_id in self.num_id_in_train and self.num_id_to_train_id[num_id] in candidate_train_id_set]) for cluster in range(self.num_clusters)}
             if batch_size>self.num_clusters:
                 #if there less clusters than batch size, pick proportionally from each cluster
                 pick_sizes = {c: int(batch_size*(len(cluster_lists[c])/self.num_nodes)) for c in range(self.num_clusters)}
@@ -1192,56 +1193,77 @@ class AlfNet:
                 pick_sizes = {c: 1 for c in self.random_state.choice([i for i in range(self.num_clusters)], replace=False, size=batch_size)}
             for cluster, num_choices in pick_sizes.items():
                 query_train_id_Iquery_id.extend(self.random_state.choice(cluster_lists[cluster], size = num_choices, replace=False))
-            query_train_id_Iquery_id = np.array(query_train_id)
+            query_train_id_Iquery_id = np.array(query_train_id_Iquery_id)
         else:
-            # Classify all the candidates_train_id_list_INON using all the classifiers passed
+            # For each cluster, find the class portions of that cluster based on the true labels
+            y_preds_Icand_id = []
+            y_probs_Icand_id = []
+            if 'use_majority_voting' in kwargs.keys() and kwargs['use_majority_voting']:
+                majority_label = {cluster : [0 for _ in range(kwargs['num_classes'])] for cluster in range(self.num_clusters)}
+                y_revealed_train_id_Irev_id = np.argwhere(~np.isnan(y))
+                y_revealed_classes_Irev_id = y[y_revealed_train_id_Irev_id].flatten().astype(int)
+                y_revealed_num_id_Irev_id = np.array(kwargs['X_train_num_id_Itrain_id'])[y_revealed_train_id_Irev_id].flatten()
+                for num_id, cl in zip(y_revealed_num_id_Irev_id , y_revealed_classes_Irev_id):
+                    majority_label[self.membership_Inum_id[num_id]][cl]+=1
+                node_clusters_Itrain_id = self.membership_Inum_id[kwargs['X_train_num_id_Itrain_id']]
+                node_clusters_Icand_id = node_clusters_Itrain_id[candidate_train_id_list_Icand_id]
+                majority_label_proportions = {cluster: [total[cl]/sum(total) for cl in range(kwargs['num_classes'])] for cluster, total in majority_label.items()}
+                y_mc_cand_prob_Icand_id = np.array([majority_label_proportions[cluster] for cluster in node_clusters_Icand_id])
+                y_mc_cand_pred_Icand_id = np.argmax(y_mc_cand_prob_Icand_id, axis=1)
+                y_preds_Icand_id.append(y_mc_cand_pred_Icand_id)
+                y_probs_Icand_id.append(y_mc_cand_prob_Icand_id)
+            # Classify all the candidate_train_id_list_Icand_id using all the classifiers passed
             if kwargs['fit_clf']:
                 co_clf = clone(kwargs['clf']).fit(X, y)
                 cc_clf = clone(kwargs['cc_clf']).fit(kwargs['X_cc_train'], y)
             else:
                 co_clf = kwargs['clf']
                 cc_clf = kwargs['cc_clf']
-            X_co_cand = X[candidates_train_id_list_INON]
-            X_cc_cand = kwargs['X_cc_train'][candidates_train_id_list_INON]
-            y_co_cand_pred = co_clf.predict(X_co_cand) 
-            y_cc_cand_pred = cc_clf.predict(X_cc_cand) 
-            y_co_cand_prob = co_clf.predict_proba(X_co_cand) 
-            y_cc_cand_prob = cc_clf.predict_proba(X_cc_cand) 
+            X_co_cand_Icand_id = X[candidate_train_id_list_Icand_id]
+            X_cc_cand_Icand_id = kwargs['X_cc_train'][candidate_train_id_list_Icand_id]
+            y_co_cand_pred_Icand_id = co_clf.predict(X_co_cand_Icand_id) 
+            y_cc_cand_pred_Icand_id = cc_clf.predict(X_cc_cand_Icand_id) 
+            y_co_cand_prob_Icand_id = co_clf.predict_proba(X_co_cand_Icand_id) 
+            y_cc_cand_prob_Icand_id = cc_clf.predict_proba(X_cc_cand_Icand_id) 
+            y_preds_Icand_id.append(y_cc_cand_pred_Icand_id)
+            y_probs_Icand_id.append(y_cc_cand_prob_Icand_id)
+            y_preds_Icand_id.append(y_co_cand_pred_Icand_id)
+            y_probs_Icand_id.append(y_co_cand_prob_Icand_id)
             # Come up with a disagreement score for each node
             disgreement_function = disagreement_functions[kwargs['disagreement_function']]
-            disagreement_scores = disgreement_function ([y_co_cand_pred, y_cc_cand_pred],[y_co_cand_prob, y_cc_cand_prob], kwargs['num_classes'])
+            disagreement_scores_Icand_id = disgreement_function (y_preds_Icand_id,y_probs_Icand_id, kwargs['num_classes'])
             ## LATER
             # Calculate the disagreement score per cluster
             # Divide the disagreement score of each cluster by the number of nodes already in that cluster
             # Sample from the batches based on their disagreement scores
             ##
             # Sample from nodes based on disagreement
-            if disagreement_scores.sum() != 0:
-                disagreement_probs = disagreement_scores/disagreement_scores.sum()
-                assert((disagreement_probs<0).sum() == 0)
-                # candidates_train_id_list_INON is an array containing the locations of candidates_train_id_list_INON in the X matrix
-                # candidate_idx is the index of the selected candidates_train_id_list_INON in the candidate array
-                non_zero_probs = np.argwhere(disagreement_probs > 0)
-                zero_probs = np.argwhere(disagreement_probs == 0)
+            if disagreement_scores_Icand_id.sum() != 0:
+                disagreement_probs_Icand_id = disagreement_scores_Icand_id/disagreement_scores_Icand_id.sum()
+                assert((disagreement_probs_Icand_id<0).sum() == 0)
+                # candidate_train_id_list_Icand_id is an array containing the locations of candidate_train_id_list_Icand_id in the X matrix
+                # candidate_idx is the index of the selected candidate_train_id_list_Icand_id in the candidate array
+                non_zero_probs = np.argwhere(disagreement_probs_Icand_id > 0)
+                zero_probs = np.argwhere(disagreement_probs_Icand_id == 0)
                 if non_zero_probs.shape[0] < batch_size:
-                    candidate_idx = np.concatenate([non_zero_probs,
+                    candidate_ids = np.concatenate([non_zero_probs.flatten(),
                         self.random_state.choice(zero_probs.flatten(), size=batch_size-non_zero_probs.shape[0], replace=False)])
                 else:
-                    candidate_idx = self.random_state.choice(len(candidates_train_id_list_INON), size=batch_size, p = disagreement_probs, replace=False)
+                    candidate_ids = self.random_state.choice(len(candidate_train_id_list_Icand_id), size=batch_size, p = disagreement_probs_Icand_id, replace=False)
 
             else:
-                candidate_idx = self.random_state.choice(len(candidates_train_id_list_INON), size=batch_size, replace=False)
-            query_train_id_Iquery_id = np.array(candidates_train_id_list_INON)[candidate_idx]
+                candidate_ids = self.random_state.choice(len(candidate_train_id_list_Icand_id), size=batch_size, replace=False)
+            query_train_id_Iquery_id = np.array(candidate_train_id_list_Icand_id)[candidate_ids]
 
         return query_train_id_Iquery_id
 
 import igraph
+import leidenalg
 def cluster_igraph(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
     g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]])
     num_communities = kwargs['num_communities']
-    dendogram = g.community_edge_betweenness(clusters = num_communities, directed=kwargs)
-    clustering = dendogram.as_clustering(n=num_communities)
-    return clustering.membership
+    part = leidenalg.find_partition(g, leidenalg.ModularityVertexPartition)
+    return part.membership
 def single_cluster(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
     return [0]*data_df_Inum_id.shape[0]
 
@@ -1283,12 +1305,12 @@ class USCC:
         self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
         self.first_iteration = True
 
-    def query(self, X, y, batch_size, candidates_train_id_list_INON, **kwargs):
+    def query(self, X, y, batch_size, candidate_train_id_list_Icand_id, **kwargs):
         if self.first_iteration:
             self.first_iteration=False
-            query_train_id_Iquery_id = self.random_state.choice(candidates_train_id_list_INON, size=batch_size, replace=False)
+            query_train_id_Iquery_id = self.random_state.choice(candidate_train_id_list_Icand_id, size=batch_size, replace=False)
         else:
-            query_train_id_Iquery_id =self.us.query(X=kwargs['X_cc_train'], y=y, clf=kwargs['cc_clf'], batch_size=batch_size, candidates=candidates_train_id_list_INON, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
+            query_train_id_Iquery_id =self.us.query(X=kwargs['X_cc_train'], y=y, clf=kwargs['cc_clf'], batch_size=batch_size, candidates=candidate_train_id_list_Icand_id, fit_clf=kwargs['fit_clf'], utility_weight=kwargs['utility_weight'])
         return query_train_id_Iquery_id 
 
 active_learning_cc_aggregate_functions = {
@@ -1339,7 +1361,7 @@ if __name__ == '__main__':
                                   ], columns=[source_col_label, target_col_label])
     membership = cluster_igraph(relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, data_df_Inum_id=X_train_Itrain_id, num_communities=2, directed=True)
     qs = AlfNet(10)
-    query_train_id_Iquery_id = qs.query(X=X_train_Itrain_id, y=y_revealed, clf=None, batch_size=2, candidates_train_id_list_INON=[i for i in range(7)], relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, cluster_membership_Inum_id=membership)
+    query_train_id_Iquery_id = qs.query(X=X_train_Itrain_id, y=y_revealed, clf=None, batch_size=2, candidate_train_id_list_Icand_id=[i for i in range(7)], relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, cluster_membership_Inum_id=membership)
     X_train_Itrain_id = np.random.randint(0,10, size=(rows, 3))
     X_train_Itrain_id = pd.DataFrame(X_train, columns=['one', 'two', 'three'], index=range(100,100+rows))
     X_train_Itrain_id = X_train.reset_index()

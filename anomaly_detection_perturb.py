@@ -409,7 +409,7 @@ for sub_features in feature_sets:
             else:
                 cost = None
                 applied_cost = None
-            query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidates_train_id_list_INON=cand_list, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_Inum_id=data_df, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, X_train_num_id_Itrain_id=X_train_idxes, labels_df_full=labels_df, node_id_to_num_id_map=vertex_to_id_map, methods=methods, directed=directed, vectorization_functions=active_learning_cost_func_types,active_learning_cost_feature=active_learning_cost_feature, **active_learning_sampling_strategy_kwargs)
+            query_idx = qs.query(X=X_train, y=y_revealed, clf=clf, batch_size=active_learning_batch_size, candidate_train_id_list_Icand_id=cand_list, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_Inum_id=data_df, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, X_train_num_id_Itrain_id=X_train_idxes, labels_df_full=labels_df, node_id_to_num_id_map=vertex_to_id_map, methods=methods, directed=directed, vectorization_functions=active_learning_cost_func_types,active_learning_cost_feature=active_learning_cost_feature, **active_learning_sampling_strategy_kwargs)
             if active_learning_cost_feature is not None:
                 labeling_cost = X_train_full.iloc[query_idx][active_learning_cost_feature].sum()
                 aggregated_labeling_cost += labeling_cost
