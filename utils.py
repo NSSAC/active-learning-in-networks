@@ -1160,9 +1160,9 @@ class AlfNet:
             self.random_state = np.random.RandomState(self.random_state)
         self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
         self.initialized = False
+        self.first_iteration = False
 
     def query(self, X, y, batch_size, candidate_train_id_list_Icand_id, **kwargs):
-        candidate_train_id_set = set(candidate_train_id_list_Icand_id)
         if not self.initialized:
             self.initialized = True
             self.membership_Inum_id = np.array(kwargs['cluster_membership_Inum_id']) # The index here is the numID of the node
@@ -1170,44 +1170,55 @@ class AlfNet:
             self.num_id_in_train = set(self.num_id_to_train_id .keys())
             self.num_nodes = self.membership_Inum_id.shape[0]
             self.num_clusters = len(set(self.membership_Inum_id))
-            self.membership_sets = {cluster: set() for cluster in range(self.num_clusters)}
+            self.membership_num_id_sets = {cluster: set() for cluster in range(self.num_clusters)} # These sets contains the number IDs of train and test ndes
             for num_id, cluster in enumerate(self.membership_Inum_id):
-                self.membership_sets[cluster].add(num_id)
-            self.cluster_sizes = {cluster:len(self.membership_sets[cluster]) for cluster in range(self.num_clusters)}
+                self.membership_num_id_sets[cluster].add(num_id)
+            self.cluster_sizes = {cluster:len(self.membership_num_id_sets[cluster]) for cluster in range(self.num_clusters)}
             self.biggest_cluster = sorted([(c, size) for c, size in self.cluster_sizes.items()], key=lambda x: x[1], reverse=True)[0][0]
-            
+        if len(candidate_train_id_list_Icand_id) <= batch_size:
+            return candidate_train_id_list_Icand_id
+        candidate_train_id_set = set(candidate_train_id_list_Icand_id)
+        cluster_train_id_lists = {cluster: np.array([self.num_id_to_train_id[num_id] for num_id in self.membership_num_id_sets[cluster] if num_id in self.num_id_in_train and self.num_id_to_train_id[num_id] in candidate_train_id_set]) for cluster in range(self.num_clusters)}
+        cluster_train_id_lists = {cluster: cluster_list for cluster, cluster_list in cluster_train_id_lists.items() if cluster_list.shape[0] > 0}
+        populated_clusters = list(cluster_train_id_lists.keys())
+        def check_key(key):
+            return key in kwargs.keys() and kwargs[key]
+        sample_clusters = check_key('sample_clusters')
+        use_majority_voting = check_key('use_majority_voting')
+        if not self.first_iteration:
+            self.first_iteration = True 
             query_train_id_Iquery_id = []
             # Pick clusters# stores, for each cluster, the number of training nodes in that cluster
-            cluster_lists = {cluster: np.array([self.num_id_to_train_id[num_id] for num_id in self.membership_sets[cluster] if num_id in self.num_id_in_train and self.num_id_to_train_id[num_id] in candidate_train_id_set]) for cluster in range(self.num_clusters)}
-            if batch_size>self.num_clusters:
+            if batch_size>=len(populated_clusters):
                 #if there less clusters than batch size, pick proportionally from each cluster
-                pick_sizes = {c: int(batch_size*(len(cluster_lists[c])/self.num_nodes)) for c in range(self.num_clusters)}
+                pick_sizes = {c: int(batch_size*(cluster_train_id_lists[c].shape[0]/sum([cluster_train_id_lists[cluster].shape[0] for cluster in populated_clusters]))) for c in populated_clusters}
                 if sum([v for v in pick_sizes.values()]) < batch_size:
                     c = 0
                     while sum([v for v in pick_sizes.values()]) < batch_size:
                         if pick_sizes[c] < self.cluster_sizes[c]:
                             pick_sizes[c]+=1
-                        c = (c+1)%self.num_clusters
+                        c = (c+1)%len(populated_clusters)
 
             else:
-                pick_sizes = {c: 1 for c in self.random_state.choice([i for i in range(self.num_clusters)], replace=False, size=batch_size)}
+                pick_sizes = {c: 1 for c in self.random_state.choice([i for i in populated_clusters], replace=False, size=batch_size)}
             for cluster, num_choices in pick_sizes.items():
-                query_train_id_Iquery_id.extend(self.random_state.choice(cluster_lists[cluster], size = num_choices, replace=False))
+                query_train_id_Iquery_id.extend(self.random_state.choice(cluster_train_id_lists[cluster], size = num_choices, replace=False))
             query_train_id_Iquery_id = np.array(query_train_id_Iquery_id)
         else:
             # For each cluster, find the class portions of that cluster based on the true labels
             y_preds_Icand_id = []
             y_probs_Icand_id = []
-            if 'use_majority_voting' in kwargs.keys() and kwargs['use_majority_voting']:
+            if use_majority_voting or sample_clusters:
+                node_clusters_Itrain_id = self.membership_Inum_id[kwargs['X_train_num_id_Itrain_id']]
+                node_clusters_Icand_id = node_clusters_Itrain_id[candidate_train_id_list_Icand_id]
+            if use_majority_voting:
                 majority_label = {cluster : [0 for _ in range(kwargs['num_classes'])] for cluster in range(self.num_clusters)}
                 y_revealed_train_id_Irev_id = np.argwhere(~np.isnan(y))
                 y_revealed_classes_Irev_id = y[y_revealed_train_id_Irev_id].flatten().astype(int)
                 y_revealed_num_id_Irev_id = np.array(kwargs['X_train_num_id_Itrain_id'])[y_revealed_train_id_Irev_id].flatten()
                 for num_id, cl in zip(y_revealed_num_id_Irev_id , y_revealed_classes_Irev_id):
                     majority_label[self.membership_Inum_id[num_id]][cl]+=1
-                node_clusters_Itrain_id = self.membership_Inum_id[kwargs['X_train_num_id_Itrain_id']]
-                node_clusters_Icand_id = node_clusters_Itrain_id[candidate_train_id_list_Icand_id]
-                majority_label_proportions = {cluster: [total[cl]/sum(total) for cl in range(kwargs['num_classes'])] for cluster, total in majority_label.items()}
+                majority_label_proportions = {cluster: [0 if sum(total) == 0 else total[cl]/sum(total) for cl in range(kwargs['num_classes'])] for cluster, total in majority_label.items()}
                 y_mc_cand_prob_Icand_id = np.array([majority_label_proportions[cluster] for cluster in node_clusters_Icand_id])
                 y_mc_cand_pred_Icand_id = np.argmax(y_mc_cand_prob_Icand_id, axis=1)
                 y_preds_Icand_id.append(y_mc_cand_pred_Icand_id)
@@ -1233,32 +1244,85 @@ class AlfNet:
             disgreement_function = disagreement_functions[kwargs['disagreement_function']]
             disagreement_scores_Icand_id = disgreement_function (y_preds_Icand_id,y_probs_Icand_id, kwargs['num_classes'])
             ## LATER
-            # Calculate the disagreement score per cluster
-            # Divide the disagreement score of each cluster by the number of nodes already in that cluster
-            # Sample from the batches based on their disagreement scores
-            ##
-            # Sample from nodes based on disagreement
-            if disagreement_scores_Icand_id.sum() != 0:
-                disagreement_probs_Icand_id = disagreement_scores_Icand_id/disagreement_scores_Icand_id.sum()
-                assert((disagreement_probs_Icand_id<0).sum() == 0)
-                # candidate_train_id_list_Icand_id is an array containing the locations of candidate_train_id_list_Icand_id in the X matrix
-                # candidate_idx is the index of the selected candidate_train_id_list_Icand_id in the candidate array
-                non_zero_probs = np.argwhere(disagreement_probs_Icand_id > 0)
-                zero_probs = np.argwhere(disagreement_probs_Icand_id == 0)
-                if non_zero_probs.shape[0] < batch_size:
-                    candidate_ids = np.concatenate([non_zero_probs.flatten(),
-                        self.random_state.choice(zero_probs.flatten(), size=batch_size-non_zero_probs.shape[0], replace=False)])
+            if sample_clusters:
+                # Calculate the disagreement score per cluster
+                    # The candidate nums of candidates in each cluster
+                cand_ids_of_each_cluster = {cluster: np.argwhere(node_clusters_Icand_id == cluster) for cluster in populated_clusters}
+                    # cluster: disagreemeent scores of all the candidates in the cluster
+                disagreement_scores_per_cluster = {cluster: pd.DataFrame({'score': disagreement_scores_Icand_id[cand_ids_of_each_cluster[cluster]].flatten(), 'cand_id': cand_ids_of_each_cluster[cluster].flatten()}) for cluster in populated_clusters}
+                disagreement_scores_per_cluster = {cluster: disagreement_scores_per_cluster[cluster].sort_values(by='score', ascending=False) for cluster in populated_clusters}
+                #disagreement_scores_per_cluster = {cluster: np.sort(disagreement_scores_Icand_id[cand_ids_of_each_cluster[cluster]].flatten())[::-1].flatten() for cluster in populated_clusters}
+                    # cluster: total disagreement
+                disagreemenet_scores_summed_per_cluster = {cluster: disagreement_scores_per_cluster[cluster]['score'].sum() for cluster in populated_clusters}
+                # Divide the disagreement score of each cluster by the number of nodes already in that cluster
+                    # cluster: number of annotated nodes in that cluster
+                cluster_num_revealed = {cluster: sum(majority_label[cluster]) for cluster in populated_clusters}
+                    # [((total disagreement in cluster)/(number of annotated nodes in that cluster) , cluster)]
+                disagreemenet_scores_scaled_per_cluster = [(disagreemenet_scores_summed_per_cluster[cluster]/max(1,cluster_num_revealed [cluster]), cluster) for cluster in populated_clusters]
+                top_clusters = None
+                if sum([s for s, _ in disagreemenet_scores_scaled_per_cluster]) == 0:
+                    self.random_state.shuffle(disagreemenet_scores_scaled_per_cluster)
+                    top_clusters = disagreemenet_scores_scaled_per_cluster
                 else:
-                    candidate_ids = self.random_state.choice(len(candidate_train_id_list_Icand_id), size=batch_size, p = disagreement_probs_Icand_id, replace=False)
+                    # sort the list of [(scaled disagreement for cluster, cluster)] based on scored
+                    top_clusters = sorted(disagreemenet_scores_scaled_per_cluster, key=lambda p: p[0], reverse=True)
+                    # select the top batch_size clusters in terms of scores up 
+                selected_top_clusters = top_clusters[:batch_size]
 
+                    ## design decision: when there are less clusters than batch size, first, I oversample the top clusters based on their scaled scores. If that isn't enough, I sample one additional sample from each cluster after the top one
+                    # find the portion of each top cluster from the batch (will be used if there are less clusters than batch size)
+                choices_per_cluster = {}
+                # Default case: there are more populated clusters than the batch size -- take the top disagreement from each cluster 
+                if batch_size <= len(cluster_train_id_lists):
+                    choices_per_cluster = {cl: 1 for _, cl in selected_top_clusters}
+                else:
+                    # there are less clusters than needed batch size. I NEED TO DOUBLE DIP AND CANT ADD MORE CLUSTERS
+                    sum_top_clusters_disagreemenet_scores =sum([disagreemenet_scores_scaled_per_cluster[cluster][0] for _, cluster in selected_top_clusters]) 
+                    # If none of the clusters have non-zero disgreemenet scores, start them all with 1 node and then increase until you get the desired batch
+                    if sum_top_clusters_disagreemenet_scores == 0:
+                        choices_per_cluster = {cl: 1 for _, cl in selected_top_clusters}
+                    else:
+                        # If there are clusters with non-zero disagreement scores, have those provide samples proportional to their scores
+                        for _, cluster in selected_top_clusters:
+                            scaled_number_of_nodes = int(batch_size*disagreemenet_scores_summed_per_cluster[cluster]/sum_top_clusters_disagreemenet_scores)
+                            choices_per_cluster[cluster] = min(scaled_number_of_nodes, cluster_train_id_lists[cluster].shape[0])
+                    
+                    i = 0
+                    while sum(choices_per_cluster.values()) < batch_size:
+                        cluster = selected_top_clusters[i][1]
+                        choices_per_cluster[cluster] = min(choices_per_cluster[cluster]+1, cluster_train_id_lists[cluster].shape[0])
+                        i = (i+1)%len(populated_clusters)
+                candidate_ids = pd.concat([disagreement_scores_per_cluster[cluster]['cand_id'].iloc[:choices] for cluster, choices in choices_per_cluster.items()]).to_numpy()
+                #candidate_ids = np.concatenate(candidate_per_cluster)
             else:
-                candidate_ids = self.random_state.choice(len(candidate_train_id_list_Icand_id), size=batch_size, replace=False)
+                if disagreement_scores_Icand_id.sum() == 0:
+                    candidate_ids = self.random_state.choice(len(candidate_train_id_list_Icand_id), size=batch_size, replace=False)
+                else:
+                    disagreement_probs_Icand_id = disagreement_scores_Icand_id/disagreement_scores_Icand_id.sum()
+                    assert((disagreement_probs_Icand_id<0).sum() == 0)
+                    # candidate_train_id_list_Icand_id is an array containing the locations of candidate_train_id_list_Icand_id in the X matrix
+                    # candidate_idx is the index of the selected candidate_train_id_list_Icand_id in the candidate array
+                    non_zero_probs = np.argwhere(disagreement_probs_Icand_id > 0)
+                    zero_probs = np.argwhere(disagreement_probs_Icand_id == 0)
+                    if non_zero_probs.shape[0] < batch_size:
+                        candidate_ids = np.concatenate([non_zero_probs.flatten(),
+                            self.random_state.choice(zero_probs.flatten(), size=batch_size-non_zero_probs.shape[0], replace=False)])
+                    else:
+                        candidate_ids = self.random_state.choice(len(candidate_train_id_list_Icand_id), size=batch_size, p = disagreement_probs_Icand_id, replace=False)
+
             query_train_id_Iquery_id = np.array(candidate_train_id_list_Icand_id)[candidate_ids]
 
         return query_train_id_Iquery_id
 
 import igraph
 import leidenalg
+def cluster_metis(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
+    os.environ['METIS_DLL'] = os.environ['HOME']+'/.local/lib/libmetis.so'
+    import metis
+    num_communities = kwargs['num_communities']
+    g = nx.from_pandas_edgelist(relationships, source=source_col_label, target=target_col_label, create_using=nx.Graph() if not directed else nx.DiGraph())
+    _, parts = metis.part_graph(g, nparts=num_communities, recursive=True) 
+    return np.array(parts)
 def cluster_igraph(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
     g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]])
     num_communities = kwargs['num_communities']
