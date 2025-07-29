@@ -115,7 +115,7 @@ def alfnet_disagreement(y_preds, y_probs, num_classes):
     pred_counts = np.zeros((num_nodes, num_classes))
     for y_pred in y_preds:
         for u in range(num_nodes):
-            pred_counts[u, y_pred[u]]+=1
+            pred_counts[u, int(y_pred[u])]+=1
     pred_portions = pred_counts/len(y_preds)
     disagreement_scores = entropy(pred_portions, axis=1)
     #disagreement_scores = pd.Series(pred_portions[:, 0]).apply(active_learning_cost_func_types['entropy']).to_numpy()
@@ -1340,7 +1340,170 @@ def interm_label(data_df_I, co_clf, y_revealed_AL, X_train_idx_I, sub_features):
     predictions = co_clf.predict(data_df_I.loc[idx_missing_labels.flatten(), sub_features])
     y_interm_I[idx_missing_labels.flatten()] = predictions
     return y_interm_I
-def aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes):
+def interm_prob(data_df_I, co_clf, y_revealed_AL, X_train_idx_I, sub_features):
+    # all nodes (train and test) get a missing label initially
+    y_interm_I = np.array([MISSING_LABEL for i in range(data_df_I.shape[0])] )
+    for idx_in_y_revaeled, idx_in_data_df in enumerate(X_train_idx_I):
+        y_interm_I[idx_in_data_df] = y_revealed_AL[idx_in_y_revaeled]
+    idx_missing_labels = np.argwhere(np.isnan(y_interm_I))
+    predictions = co_clf.predict_proba(data_df_I.loc[idx_missing_labels.flatten(), sub_features])
+    y_interm_I[idx_missing_labels.flatten()] = predictions[:, 1]
+    return y_interm_I
+random_walk_for_this_func = None
+def aggregate_count_nhop_neighbors_prob(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+    global random_walk_for_this_func 
+    num_nodes = data_df_I.shape[0]
+    counts = {u: [0,0.0] for u in range(num_nodes) }
+    if 'force_directed' in kwargs.keys() and 'force_undirected' in kwargs.keys():
+        raise ValueError("Either force directed or undirected")
+    forced_directionality = True if ('force_directed' in kwargs.keys() or 'force_undirected' in kwargs.keys()) else False
+    directed = directed if not forced_directionality else 'force_directed' in kwargs.keys()
+    hops = kwargs['hops']
+    if random_walk_for_this_func is None:
+        print(f"Aggregation function: Directed={directed}, Hops={hops}")
+        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
+        csr = g.get_adjacency_sparse()
+        nhop = csr.copy()
+        total_neighbors = csr.copy()
+        for i in range(kwargs['hops']-1):
+            nhop = nhop  @ csr
+            total_neighbors+=nhop
+        random_walk_for_this_func = total_neighbors
+    indptr = random_walk_for_this_func .indptr
+    indices = random_walk_for_this_func .indices
+    # TODO: optimize by iterating only once and summing twice
+    for i in range(data_df_I.shape[0]):
+        prob = 0
+        for j in range(indptr[i], indptr[i+1]):
+            prob+=y_interm_I[indices[j]]
+        counts[i][0]=indptr[i+1]-indptr[i]
+        counts[i][1] = prob
+    proportions = {u: [0 if count == 0 else total_prob/count]  for u, (count, total_prob) in counts.items()}
+    new_columns = ['agg_prb']
+    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
+    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
+    return data_df_agg_I, new_columns
+nhops = None
+def aggregate_count_nhop_neighbors_seperate(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+    global nhops 
+    num_nodes = data_df_I.shape[0]
+    if 'force_directed' in kwargs.keys() and 'force_undirected' in kwargs.keys():
+        raise ValueError("Either force directed or undirected")
+    forced_directionality = True if ('force_directed' in kwargs.keys() or 'force_undirected' in kwargs.keys()) else False
+    directed = directed if not forced_directionality else 'force_directed' in kwargs.keys()
+    hops = kwargs['hops']
+    counts = {u: {h: {l:0 for l in range(num_classes)}for h in range(1,hops+1)} for u in range(num_nodes) }
+    if nhops is None:
+        print(f"Aggregation function: Directed={directed}, Hops={hops}")
+        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
+        csr = g.get_adjacency_sparse()
+        nhops = {}
+        nhops[1] = csr.copy()
+        nhop = csr.copy()
+        for i in range(2,kwargs['hops']+1):
+            nhops[i] = nhops[i-1]  @ csr
+
+    for hop, hop_csr in nhops.items(): 
+        indptr = hop_csr .indptr
+        indices = hop_csr .indices
+    # TODO: optimize by iterating only once and summing twice
+        for i in range(data_df_I.shape[0]):
+            for j in range(indptr[i], indptr[i+1]):
+                counts[i][hop][y_interm_I[indices[j]]]+=1
+    proportions = {u: [(0 if sum(list(class_counts[hop].values())) == 0 else class_counts[hop][i]/sum(list(class_counts[hop].values()))) for hop in range(1,hops+1) for i in range(num_classes) ] for u, class_counts in counts.items()}
+    new_columns = [f'agg_{i}' for i in range(num_classes*(hops))]
+    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
+    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
+    return data_df_agg_I, new_columns
+def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+    global random_walk_for_this_func 
+    num_nodes = data_df_I.shape[0]
+    if 'force_directed' in kwargs.keys() and 'force_undirected' in kwargs.keys():
+        raise ValueError("Either force directed or undirected")
+    forced_directionality = True if ('force_directed' in kwargs.keys() or 'force_undirected' in kwargs.keys()) else False
+    directed = directed if not forced_directionality else 'force_directed' in kwargs.keys()
+    counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
+    hops = kwargs['hops']
+    if random_walk_for_this_func is None:
+        print(f"Aggregation function: Directed={directed}, Hops={hops}")
+        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
+        csr = g.get_adjacency_sparse()
+        nhop = csr.copy()
+        total_neighbors = csr.copy()
+        for i in range(1,kwargs['hops']):
+            nhop = nhop  @ csr
+            total_neighbors+=nhop
+        random_walk_for_this_func = total_neighbors
+    indptr = random_walk_for_this_func .indptr
+    indices = random_walk_for_this_func .indices
+    # TODO: optimize by iterating only once and summing twice
+    for i in range(data_df_I.shape[0]):
+        for j in range(indptr[i], indptr[i+1]):
+            counts[i][y_interm_I[indices[j]]]+=1
+    proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
+    new_columns = [f'agg_{i}' for i in range(num_classes)]
+    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
+    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
+    return data_df_agg_I, new_columns
+#def aggregate_count_nhop_neighbors_ud(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+#    num_nodes = data_df_I.shape[0]
+#    counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
+#    g = nx.from_pandas_edgelist(relationships, source=source_col_label, target=target_col_label, create_using=nx.Graph())
+#    csr = nx.to_scipy_sparse_array(g, format='csr')
+#    nhop = csr.copy()
+#    total_neighbors = csr.copy()
+#    for i in range(kwargs['hops']-1):
+#        nhop = nhop  @ csr
+#        total_neighbors+=nhop
+#    indptr = total_neighbors.indptr
+#    indices = total_neighbors.indices
+#    # TODO: optimize by iterating only once and summing twice
+#    for i in range(data_df_I.shape[0]):
+#        for j in range(indptr[i], indptr[i+1]):
+#            counts[i][y_interm_I[indices[j]]]+=1
+#    proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
+#    new_columns = [f'agg_{i}' for i in range(num_classes)]
+#    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
+#    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
+#    return data_df_agg_I, new_columns
+#def aggregate_count_nhop_neighbors_d(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+#    num_nodes = data_df_I.shape[0]
+#    counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
+#    g = nx.from_pandas_edgelist(relationships, source=source_col_label, target=target_col_label, create_using=nx.DiGraph())
+#    csr = nx.to_scipy_sparse_array(g, format='csr')
+#    nhop = csr.copy()
+#    total_neighbors = csr.copy()
+#    for i in range(kwargs['hops']-1):
+#        nhop = nhop  @ csr
+#        total_neighbors+=nhop
+#    indptr = total_neighbors.indptr
+#    indices = total_neighbors.indices
+#    # TODO: optimize by iterating only once and summing twice
+#    for i in range(data_df_I.shape[0]):
+#        for j in range(indptr[i], indptr[i+1]):
+#            counts[i][y_interm_I[indices[j]]]+=1
+#    proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
+#    new_columns = [f'agg_{i}' for i in range(num_classes)]
+#    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
+#    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
+#    return data_df_agg_I, new_columns
+def aggregate_count_neighbors_ud(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+    num_nodes = data_df_I.shape[0]
+    counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
+    g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], False, use_vids=True)
+    adj_csr = g.get_adjacency_sparse()
+    indptr = adj_csr.indptr
+    indices = adj_csr.indices
+    # TODO: optimize by iterating only once and summing twice
+    for i in range(data_df_I.shape[0]):
+        for j in range(indptr[i], indptr[i+1]):
+            counts[i][y_interm_I[indices[j]]]+=1
+    proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
+    new_columns = [f'agg_{i}' for i in range(num_classes)]
+    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
+    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
+    return data_df_agg_I, new_columns
+def aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
     num_nodes = data_df_I.shape[0]
     counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
     g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed)
@@ -1378,7 +1541,17 @@ class USCC:
         return query_train_id_Iquery_id 
 
 active_learning_cc_aggregate_functions = {
-        '1d_neighborhood': aggregate_count_neighbors
+        '1d_neighborhood': aggregate_count_neighbors,
+        '1d_neighborhood_ud': aggregate_count_neighbors_ud,
+        #'nhop_neighborhood_d':aggregate_count_nhop_neighbors_d,
+        #'nhop_neighborhood_ud':aggregate_count_nhop_neighbors_ud,
+        'nhop_neighborhood_prob' :aggregate_count_nhop_neighbors_prob,
+        'nhop_neighborhood':aggregate_count_nhop_neighbors,
+        'nhop_neighborhood_sep':aggregate_count_nhop_neighbors_seperate
+        }
+active_learning_interm_functions = {
+        'interm_label': interm_label,
+        'interm_prob': interm_prob
         }
 if __name__ == '__main__':
     print("sss")

@@ -16,7 +16,7 @@ from functools import partial
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, interm_label, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, RandomSampler, USPlusGNN, USPlusGNNScores, US, cluster_metis
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, active_learning_interm_functions, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, RandomSampler, USPlusGNN, USPlusGNNScores, US, cluster_metis
 from ml import methods
 
 import argparse
@@ -98,7 +98,7 @@ parser.add_argument('--features_files', nargs='+', help='File containig the cent
 parser.add_argument('--numeric_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--std_feature_columns', required=False, action='append', nargs='*', default=[])
 parser.add_argument('--categorical_feature_columns', required=False, action='append', nargs='*', default=[])
-parser.add_argument('--ohe_categorical_features', required=False, action='store_true')
+parser.add_argument('--ohe_categorical_features', required=False, action='store_true', help="Whether to one-hot-encode categorical features or not")
 parser.add_argument('--blacklist_file', help='file containing the blacklisted nodes', required=False)
 parser.add_argument('--input_label_col', help='Column containing the labels (1 is anomalous)', required=False)
 parser.add_argument('--powerset_features', action='store_true')
@@ -154,7 +154,9 @@ parser.add_argument('--active_learning_sampling_strategy', type=str, choices=act
 parser.add_argument('--active_learning_sampling_strategy_kwargs', type=json.loads, default={})
 parser.add_argument('--active_learning_clustering', type=str, choices=clustering.keys(), required=False, default='nop')
 parser.add_argument('--active_learning_clustering_kwargs', type=json.loads, default={})
+parser.add_argument('--active_learning_interm_function', type=str, choices=active_learning_interm_functions.keys(), default=None)
 parser.add_argument('--active_learning_cc_aggregate_function', type=str, choices=active_learning_cc_aggregate_functions.keys(), default=None)
+parser.add_argument('--active_learning_cc_aggregate_function_kwargs', type=json.loads, default={})
 
 parser.add_argument('--path_to_save_model', required=False, type=str)
 parser.add_argument('--path_to_save_test_idx', required=False, type=str)
@@ -240,7 +242,9 @@ if active_learning:
     active_learning_sampling_strategy_kwargs = args.active_learning_sampling_strategy_kwargs
     active_learning_clustering = clustering[args.active_learning_clustering]
     active_learning_clustering_kwargs = args.active_learning_clustering_kwargs
+    active_learning_interm_function = active_learning_interm_functions[args.active_learning_interm_function]
     active_learning_cc_aggregate_function = active_learning_cc_aggregate_functions[args.active_learning_cc_aggregate_function]
+    active_learning_cc_aggregate_function_kwargs = args.active_learning_cc_aggregate_function_kwargs 
     active_learning_oracle_strategy = active_learning_oracle_strategies[args.active_learning_oracle_strategy]
     active_learning_oracle_error_prob_map = args.active_learning_oracle_error_prob_map
     active_learning_oracle_error_prob_feature = args.active_learning_oracle_error_prob_feature
@@ -458,9 +462,9 @@ for sub_features in feature_sets:
             else:
                 co_clf.fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
             # Find interm labels
-            y_interm_I =  interm_label(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
+            y_interm_I =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
             # Aggregate data using interm labels
-            data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_I=y_interm_I, num_classes = np.unique(labels_df_Inum_id).shape[0])
+            data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_I=y_interm_I, num_classes = np.unique(labels_df_Inum_id).shape[0],**active_learning_cc_aggregate_function_kwargs)
             sub_features_cc = sub_features+agg_features_names
 
             std_cols_cc = [i for i, col in enumerate(sub_features_cc) if col in std_feature_columns or col in agg_features_names]
