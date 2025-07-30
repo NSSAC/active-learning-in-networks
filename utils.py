@@ -104,6 +104,14 @@ def bi_entropy_avg_entropy_scaled(y_preds, y_probs, num_classes):
     q_entropy = entropy(y_probs[1], axis=1)
     return (pq_entropy+qp_entropy)/2 + (p_entropy+q_entropy)/2
 
+def qbc_to_us(y_preds, y_probs, num_classes):
+    epsilon=1e-12
+    disagreed_y = y_preds[0] != y_preds[1]
+    model_1_entropy = entropy(y_probs[1], axis=1)
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        model_1_entropy[~disagreed_y] = epsilon
+    return model_1_entropy
 def jensenshannon_metric(y_preds, y_probs, num_classes):
     return jensenshannon(y_probs[0], y_probs[1], axis=1)
 def bi_entropy(y_preds, y_probs, num_classes):
@@ -128,6 +136,7 @@ disagreement_functions  = {
         'bi_entropy': bi_entropy,
         'jensenshannon': jensenshannon_metric,
         'bi_entropy_avg_entropy_scaled': bi_entropy_avg_entropy_scaled,
+        'qbc_to_us': qbc_to_us,
         }
 
 SOURCES_PREFIX=['Bahamas Leaks', 'Offshore Leaks', 'Panama Papers', 'Pandora Papers', 'Paradise Papers']
