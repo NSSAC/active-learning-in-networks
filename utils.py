@@ -1559,6 +1559,24 @@ def aggregate_count_neighbors(relationships, source_col_label, target_col_label,
     data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
     return data_df_agg_I, new_columns
 
+def active_learning_easy_start(y_true_train_Itrain_id, **kwargs):
+    random_state : np.random.RandomState
+    random_state = kwargs['random_state']
+    count_per_label = kwargs['count_per_label']
+    revealed_train_ids = []
+    for label, count in count_per_label.items():
+        label = int(label)
+        label_revealed_train_ids = np.argwhere(y_true_train_Itrain_id == label).flatten()
+        selected_revealed_train_id = random_state.choice(label_revealed_train_ids, replace=False, size=count)
+        revealed_train_ids.extend(selected_revealed_train_id.tolist())
+    # MinMax normalize the anomaly scores
+    y_revealed_Itrain_id = np.full(shape=y_true_train_Itrain_id.shape, fill_value=MISSING_LABEL)
+    y_revealed_Itrain_id[revealed_train_ids] = y_true_train_Itrain_id[revealed_train_ids]
+    return y_revealed_Itrain_id
+def active_learning_full_missing_value(y_true, **kwargs):
+    # MinMax normalize the anomaly scores
+    y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)
+    return y
 def active_learning_full_missing_value(y_true, **kwargs):
     # MinMax normalize the anomaly scores
     y = np.full(shape=y_true.shape, fill_value=MISSING_LABEL)

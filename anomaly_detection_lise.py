@@ -16,7 +16,7 @@ from functools import partial
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, active_learning_interm_functions, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, RandomSampler, USPlusGNN, USPlusGNNScores, US, cluster_metis
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, active_learning_interm_functions, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, RandomSampler, USPlusGNN, USPlusGNNScores, US, cluster_metis, active_learning_easy_start
 from ml import methods
 
 import argparse
@@ -35,7 +35,8 @@ active_learning_oracle_error_prob_func_count_conditionals={
 active_learning_initial_labeling_strategies = {
         'active_learning_full_labeling': active_learning_full_labeling,
         'active_learning_threshold_labeling': active_learning_threshold_labeling,
-        'active_learning_full_missing_value': active_learning_full_missing_value
+        'active_learning_full_missing_value': active_learning_full_missing_value,
+        'active_learning_easy_start': active_learning_easy_start
         }
 
 clustering = {
@@ -125,6 +126,7 @@ parser.add_argument('--perturb_error_prob', type=float, required=False)
 parser.add_argument('--save_anomaly_scores', type=str, required=False, help='Saves the anomaly scores from the first iteration')
 parser.add_argument('--active_learning', action='store_true', required=False, help='Uses active learning')
 parser.add_argument('--active_learning_initial_label_name', type=str, required=False, help='Strategy to initially label samples', choices=active_learning_initial_labeling_strategies.keys())
+parser.add_argument('--active_learning_initial_label_kwargs', type=json.loads, default={})
 parser.add_argument('--active_learning_score_feature', type=str, required=False, help='Strategy to initially label samples')
 parser.add_argument('--active_learning_cycles', type=int, required=False, help='Number of cycles of active learning', default=20)
 parser.add_argument('--active_learning_batch_size', type=int, required=False, help='Number of samples to ask the oracle for', default=20)
@@ -227,6 +229,8 @@ active_learning = args.active_learning
 if active_learning:
     active_learning_initial_label_name = args.active_learning_initial_label_name
     active_learning_initial_label_strategy = active_learning_initial_labeling_strategies[active_learning_initial_label_name]
+
+    active_learning_initial_label_kwargs = args.active_learning_initial_label_kwargs
     active_learning_score_feature = args.active_learning_score_feature
     active_learning_cycles = args.active_learning_cycles
     active_learning_batch_size = args.active_learning_batch_size
@@ -406,7 +410,7 @@ for sub_features in feature_sets:
         else:
             active_learning_oracle_error_prob_func_count_conditional_f = None
         # Initial data labeling
-        y_train_revealed_Itrain_id = active_learning_initial_label_strategy(y_train_Itrain_id, data_df_Inum_id=X_train_full_Itrain_id, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold)
+        y_train_revealed_Itrain_id = active_learning_initial_label_strategy(y_train_Itrain_id, data_df_Inum_id=X_train_full_Itrain_id, score_feature=active_learning_score_feature, active_learning_threshold=active_learning_threshold, random_state=train_test_random_state, **active_learning_initial_label_kwargs)
         # sampling strategy
         qs_random_state = np.random.RandomState()
         qs_random_state.set_state(train_test_random_state.get_state())
@@ -419,7 +423,8 @@ for sub_features in feature_sets:
         X_test = turn_to_ndarray(X_test_full_Itest_id[sub_features])
         X_train_cc = None
         # candidates_train_id_set_INONE is node locations in the X_train_full_Itrain_id array NOT their node_id or even their renamed node_id (i.e. index)
-        candidates_train_id_set_INON = set(list(range(y_train_revealed_Itrain_id.shape[0])))
+        # TODO: make it a strategy later
+        candidates_train_id_set_INON = set(np.argwhere(np.isnan(y_train_revealed_Itrain_id)).flatten().tolist())
         def reached_total_cycles(t, candidates_train_id_set_INON):
             return t >= active_learning_cycles
         def candidates_is_empty(t, candidates_train_id_set_INON):
