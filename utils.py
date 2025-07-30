@@ -1,3 +1,4 @@
+import time
 from sklearn import clone
 from skactiveml.pool import UncertaintySampling
 from sklearn.preprocessing import StandardScaler
@@ -1331,29 +1332,29 @@ def cluster_igraph(relationships, data_df_Inum_id, source_col_label, target_col_
 def single_cluster(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
     return [0]*data_df_Inum_id.shape[0]
 
-def interm_label(data_df_I, co_clf, y_revealed_AL, X_train_idx_I, sub_features):
+def interm_label(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itrain_id, sub_features):
     # all nodes (train and test) get a missing label initially
-    y_interm_I = np.array([MISSING_LABEL for i in range(data_df_I.shape[0])] )
-    for idx_in_y_revaeled, idx_in_data_df in enumerate(X_train_idx_I):
-        y_interm_I[idx_in_data_df] = y_revealed_AL[idx_in_y_revaeled]
-    idx_missing_labels = np.argwhere(np.isnan(y_interm_I))
-    predictions = co_clf.predict(data_df_I.loc[idx_missing_labels.flatten(), sub_features])
-    y_interm_I[idx_missing_labels.flatten()] = predictions
-    return y_interm_I
-def interm_prob(data_df_I, co_clf, y_revealed_AL, X_train_idx_I, sub_features):
+    y_interm_Inum_id = np.array([MISSING_LABEL for i in range(data_df_Inum_id.shape[0])] )
+    for train_id, num_id in enumerate(X_train_idx_Itrain_id):
+        y_interm_Inum_id[num_id] = y_revealed_Itrain_id[train_id]
+    num_id_missing_labels = np.argwhere(np.isnan(y_interm_Inum_id))
+    predictions = co_clf.predict(data_df_Inum_id.loc[num_id_missing_labels.flatten(), sub_features])
+    y_interm_Inum_id[num_id_missing_labels.flatten()] = predictions
+    return y_interm_Inum_id
+def interm_prob(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itrain_id, sub_features):
     # all nodes (train and test) get a missing label initially
-    y_interm_I = np.array([MISSING_LABEL for i in range(data_df_I.shape[0])] )
-    for idx_in_y_revaeled, idx_in_data_df in enumerate(X_train_idx_I):
-        y_interm_I[idx_in_data_df] = y_revealed_AL[idx_in_y_revaeled]
-    idx_missing_labels = np.argwhere(np.isnan(y_interm_I))
-    predictions = co_clf.predict_proba(data_df_I.loc[idx_missing_labels.flatten(), sub_features])
-    y_interm_I[idx_missing_labels.flatten()] = predictions[:, 1]
-    return y_interm_I
+    y_interm_Inum_id = np.array([MISSING_LABEL for i in range(data_df_Inum_id.shape[0])] )
+    for train_id, num_id in enumerate(X_train_idx_Itrain_id):
+        y_interm_Inum_id[num_id] = y_revealed_Itrain_id[train_id]
+    num_id_missing_labels  = np.argwhere(np.isnan(y_interm_Inum_id)).flatten()
+    predictions = co_clf.predict_proba(data_df_Inum_id.loc[num_id_missing_labels, sub_features])
+    y_interm_Inum_id[num_id_missing_labels] = predictions[:, 1]
+    return y_interm_Inum_id
 random_walk_for_this_func = None
-def aggregate_count_nhop_neighbors_prob(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+def aggregate_count_nhop_neighbors_prob(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
     global random_walk_for_this_func 
     num_nodes = data_df_I.shape[0]
-    counts = {u: [0,0.0] for u in range(num_nodes) }
+    proportions = {u: [0,0.0] for u in range(num_nodes) }
     if 'force_directed' in kwargs.keys() and 'force_undirected' in kwargs.keys():
         raise ValueError("Either force directed or undirected")
     forced_directionality = True if ('force_directed' in kwargs.keys() or 'force_undirected' in kwargs.keys()) else False
@@ -1372,19 +1373,19 @@ def aggregate_count_nhop_neighbors_prob(relationships, source_col_label, target_
     indptr = random_walk_for_this_func .indptr
     indices = random_walk_for_this_func .indices
     # TODO: optimize by iterating only once and summing twice
+    y_indices = y_interm_Inum_id[indices]
     for i in range(data_df_I.shape[0]):
-        prob = 0
-        for j in range(indptr[i], indptr[i+1]):
-            prob+=y_interm_I[indices[j]]
-        counts[i][0]=indptr[i+1]-indptr[i]
-        counts[i][1] = prob
-    proportions = {u: [0 if count == 0 else total_prob/count]  for u, (count, total_prob) in counts.items()}
+        if indptr[i+1]!=indptr[i]:
+            total = indptr[i+1]-indptr[i]
+            total_probs = y_indices[indptr[i]:indptr[i+1]].sum()
+            proportions[i][0] = total
+            proportions[i][1] = total_probs/total
     new_columns = ['agg_prb']
     agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
     data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
     return data_df_agg_I, new_columns
 nhops = None
-def aggregate_count_nhop_neighbors_seperate(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+def aggregate_count_nhop_neighbors_seperate(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
     global nhops 
     num_nodes = data_df_I.shape[0]
     if 'force_directed' in kwargs.keys() and 'force_undirected' in kwargs.keys():
@@ -1399,30 +1400,35 @@ def aggregate_count_nhop_neighbors_seperate(relationships, source_col_label, tar
         csr = g.get_adjacency_sparse()
         nhops = {}
         nhops[1] = csr.copy()
-        nhop = csr.copy()
         for i in range(2,kwargs['hops']+1):
             nhops[i] = nhops[i-1]  @ csr
-
+    nhop_props = {}
     for hop, hop_csr in nhops.items(): 
         indptr = hop_csr .indptr
         indices = hop_csr .indices
+        y_indices = y_interm_Inum_id[indices]
     # TODO: optimize by iterating only once and summing twice
+        proportions = {u: [0,0] for u in range(num_nodes) }
         for i in range(data_df_I.shape[0]):
+            if indptr[i+1]!=indptr[i]:
+                total = indptr[i+1]-indptr[i]
+                ones = y_indices[indptr[i]:indptr[i+1]].sum()
+                proportions[i] = [(total-ones)/total, ones/total]
             for j in range(indptr[i], indptr[i+1]):
-                counts[i][hop][y_interm_I[indices[j]]]+=1
+                counts[i][hop][y_interm_Inum_id[indices[j]]]+=1
     proportions = {u: [(0 if sum(list(class_counts[hop].values())) == 0 else class_counts[hop][i]/sum(list(class_counts[hop].values()))) for hop in range(1,hops+1) for i in range(num_classes) ] for u, class_counts in counts.items()}
     new_columns = [f'agg_{i}' for i in range(num_classes*(hops))]
     agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
     data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
     return data_df_agg_I, new_columns
-def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
     global random_walk_for_this_func 
     num_nodes = data_df_I.shape[0]
     if 'force_directed' in kwargs.keys() and 'force_undirected' in kwargs.keys():
         raise ValueError("Either force directed or undirected")
     forced_directionality = True if ('force_directed' in kwargs.keys() or 'force_undirected' in kwargs.keys()) else False
     directed = directed if not forced_directionality else 'force_directed' in kwargs.keys()
-    counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
+    proportions = {u: None for u in range(num_nodes) }
     hops = kwargs['hops']
     if random_walk_for_this_func is None:
         print(f"Aggregation function: Directed={directed}, Hops={hops}")
@@ -1437,15 +1443,50 @@ def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_l
     indptr = random_walk_for_this_func .indptr
     indices = random_walk_for_this_func .indices
     # TODO: optimize by iterating only once and summing twice
+    y_indices = y_interm_Inum_id[indices]
     for i in range(data_df_I.shape[0]):
-        for j in range(indptr[i], indptr[i+1]):
-            counts[i][y_interm_I[indices[j]]]+=1
-    proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
+        if indptr[i+1]==indptr[i]:
+            proportions[i] = [0,0]
+        else:
+            total = indptr[i+1]-indptr[i]
+            ones = y_indices[indptr[i]:indptr[i+1]].sum()
+            proportions[i] = [(total-ones)/total, ones/total]
+    #proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
     new_columns = [f'agg_{i}' for i in range(num_classes)]
     agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
     data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
     return data_df_agg_I, new_columns
-#def aggregate_count_nhop_neighbors_ud(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+#def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
+#    global random_walk_for_this_func 
+#    num_nodes = data_df_I.shape[0]
+#    if 'force_directed' in kwargs.keys() and 'force_undirected' in kwargs.keys():
+#        raise ValueError("Either force directed or undirected")
+#    forced_directionality = True if ('force_directed' in kwargs.keys() or 'force_undirected' in kwargs.keys()) else False
+#    directed = directed if not forced_directionality else 'force_directed' in kwargs.keys()
+#    counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
+#    hops = kwargs['hops']
+#    if random_walk_for_this_func is None:
+#        print(f"Aggregation function: Directed={directed}, Hops={hops}")
+#        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
+#        csr = g.get_adjacency_sparse()
+#        nhop = csr.copy()
+#        total_neighbors = csr.copy()
+#        for i in range(1,kwargs['hops']):
+#            nhop = nhop  @ csr
+#            total_neighbors+=nhop
+#        random_walk_for_this_func = total_neighbors
+#    indptr = random_walk_for_this_func .indptr
+#    indices = random_walk_for_this_func .indices
+#    # TODO: optimize by iterating only once and summing twice
+#    for i in range(data_df_I.shape[0]):
+#        for j in range(indptr[i], indptr[i+1]):
+#            counts[i][y_interm_Inum_id[indices[j]]]+=1
+#    proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
+#    new_columns = [f'agg_{i}' for i in range(num_classes)]
+#    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
+#    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
+#    return data_df_agg_I, new_columns
+#def aggregate_count_nhop_neighbors_ud(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
 #    num_nodes = data_df_I.shape[0]
 #    counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
 #    g = nx.from_pandas_edgelist(relationships, source=source_col_label, target=target_col_label, create_using=nx.Graph())
@@ -1460,13 +1501,13 @@ def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_l
 #    # TODO: optimize by iterating only once and summing twice
 #    for i in range(data_df_I.shape[0]):
 #        for j in range(indptr[i], indptr[i+1]):
-#            counts[i][y_interm_I[indices[j]]]+=1
+#            counts[i][y_interm_Inum_id[indices[j]]]+=1
 #    proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
 #    new_columns = [f'agg_{i}' for i in range(num_classes)]
 #    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
 #    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
 #    return data_df_agg_I, new_columns
-#def aggregate_count_nhop_neighbors_d(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+#def aggregate_count_nhop_neighbors_d(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
 #    num_nodes = data_df_I.shape[0]
 #    counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
 #    g = nx.from_pandas_edgelist(relationships, source=source_col_label, target=target_col_label, create_using=nx.DiGraph())
@@ -1481,13 +1522,13 @@ def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_l
 #    # TODO: optimize by iterating only once and summing twice
 #    for i in range(data_df_I.shape[0]):
 #        for j in range(indptr[i], indptr[i+1]):
-#            counts[i][y_interm_I[indices[j]]]+=1
+#            counts[i][y_interm_Inum_id[indices[j]]]+=1
 #    proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
 #    new_columns = [f'agg_{i}' for i in range(num_classes)]
 #    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
 #    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
 #    return data_df_agg_I, new_columns
-def aggregate_count_neighbors_ud(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+def aggregate_count_neighbors_ud(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
     num_nodes = data_df_I.shape[0]
     counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
     g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], False, use_vids=True)
@@ -1497,13 +1538,13 @@ def aggregate_count_neighbors_ud(relationships, source_col_label, target_col_lab
     # TODO: optimize by iterating only once and summing twice
     for i in range(data_df_I.shape[0]):
         for j in range(indptr[i], indptr[i+1]):
-            counts[i][y_interm_I[indices[j]]]+=1
+            counts[i][y_interm_Inum_id[indices[j]]]+=1
     proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
     new_columns = [f'agg_{i}' for i in range(num_classes)]
     agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
     data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
     return data_df_agg_I, new_columns
-def aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_I, num_classes, **kwargs):
+def aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
     num_nodes = data_df_I.shape[0]
     counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
     g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed)
@@ -1513,7 +1554,7 @@ def aggregate_count_neighbors(relationships, source_col_label, target_col_label,
     # TODO: optimize by iterating only once and summing twice
     for i in range(data_df_I.shape[0]):
         for j in range(indptr[i], indptr[i+1]):
-            counts[i][y_interm_I[indices[j]]]+=1
+            counts[i][y_interm_Inum_id[indices[j]]]+=1
     proportions = {u: [(0 if sum(list(class_counts.values())) == 0 else class_counts[i]/sum(list(class_counts.values()))) for i in range(num_classes)] for u, class_counts in counts.items()}
     new_columns = [f'agg_{i}' for i in range(num_classes)]
     agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)

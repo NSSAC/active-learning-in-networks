@@ -462,9 +462,9 @@ for sub_features in feature_sets:
             else:
                 co_clf.fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
             # Find interm labels
-            y_interm_I =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
+            y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
             # Aggregate data using interm labels
-            data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_I=y_interm_I, num_classes = np.unique(labels_df_Inum_id).shape[0],**active_learning_cc_aggregate_function_kwargs)
+            data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0],**active_learning_cc_aggregate_function_kwargs)
             sub_features_cc = sub_features+agg_features_names
 
             std_cols_cc = [i for i, col in enumerate(sub_features_cc) if col in std_feature_columns or col in agg_features_names]
@@ -511,9 +511,9 @@ for sub_features in feature_sets:
             t+=1
 
         # Find interm labels
-        y_interm_I =  interm_label(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
+        y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
         # Aggregate data using interm labels
-        data_df_agg_I, agg_features_names = aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_I=y_interm_I, num_classes = np.unique(labels_df_Inum_id).shape[0])
+        data_df_agg_I, agg_features_names = aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0])
         sub_features_cc = sub_features+agg_features_names
         X_test_cc = turn_to_ndarray(data_df_agg_I.loc[X_test_num_id_Itest_id, sub_features_cc])
         y_prob = y_score = cc_clf.predict_proba(X_test_cc)[:, 1]
