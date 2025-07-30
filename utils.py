@@ -1354,7 +1354,7 @@ random_walk_for_this_func = None
 def aggregate_count_nhop_neighbors_prob(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
     global random_walk_for_this_func 
     num_nodes = data_df_I.shape[0]
-    proportions = {u: [0,0.0] for u in range(num_nodes) }
+    proportions = {u: 0.0 for u in range(num_nodes) }
     if 'force_directed' in kwargs.keys() and 'force_undirected' in kwargs.keys():
         raise ValueError("Either force directed or undirected")
     forced_directionality = True if ('force_directed' in kwargs.keys() or 'force_undirected' in kwargs.keys()) else False
@@ -1378,8 +1378,7 @@ def aggregate_count_nhop_neighbors_prob(relationships, source_col_label, target_
         if indptr[i+1]!=indptr[i]:
             total = indptr[i+1]-indptr[i]
             total_probs = y_indices[indptr[i]:indptr[i+1]].sum()
-            proportions[i][0] = total
-            proportions[i][1] = total_probs/total
+            proportions[i] = total_probs/total
     new_columns = ['agg_prb']
     agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
     data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
@@ -1402,7 +1401,8 @@ def aggregate_count_nhop_neighbors_seperate(relationships, source_col_label, tar
         nhops[1] = csr.copy()
         for i in range(2,kwargs['hops']+1):
             nhops[i] = nhops[i-1]  @ csr
-    nhop_props = {}
+    nhop_props = []
+    new_columns = []
     for hop, hop_csr in nhops.items(): 
         indptr = hop_csr .indptr
         indices = hop_csr .indices
@@ -1414,12 +1414,10 @@ def aggregate_count_nhop_neighbors_seperate(relationships, source_col_label, tar
                 total = indptr[i+1]-indptr[i]
                 ones = y_indices[indptr[i]:indptr[i+1]].sum()
                 proportions[i] = [(total-ones)/total, ones/total]
-            for j in range(indptr[i], indptr[i+1]):
-                counts[i][hop][y_interm_Inum_id[indices[j]]]+=1
-    proportions = {u: [(0 if sum(list(class_counts[hop].values())) == 0 else class_counts[hop][i]/sum(list(class_counts[hop].values()))) for hop in range(1,hops+1) for i in range(num_classes) ] for u, class_counts in counts.items()}
-    new_columns = [f'agg_{i}' for i in range(num_classes*(hops))]
-    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
-    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
+        cols = [f"hop_{hop}_0", f"hop_{hop}_1"]
+        new_columns.extend(cols)
+        nhop_props.append(pd.DataFrame.from_dict(proportions, orient='index', columns = cols))
+    data_df_agg_I = pd.concat([data_df_I]+nhop_props, axis=1)
     return data_df_agg_I, new_columns
 def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
     global random_walk_for_this_func 
