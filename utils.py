@@ -1292,7 +1292,6 @@ class AlfNet:
             if use_majority_voting or sample_clusters:
                 node_clusters_Itrain_id = self.membership_Inum_id[kwargs['X_train_num_id_Itrain_id']]
                 node_clusters_Icand_id = node_clusters_Itrain_id[candidate_train_id_list_Icand_id]
-            if use_majority_voting:
                 majority_label = {cluster : [0 for _ in range(kwargs['num_classes'])] for cluster in range(self.num_clusters)}
                 y_revealed_train_id_Irev_id = np.argwhere(~np.isnan(y))
                 y_revealed_classes_Irev_id = y[y_revealed_train_id_Irev_id].flatten().astype(int)
@@ -1300,6 +1299,8 @@ class AlfNet:
                 for num_id, cl in zip(y_revealed_num_id_Irev_id , y_revealed_classes_Irev_id):
                     majority_label[self.membership_Inum_id[num_id]][cl]+=1
                 majority_label_proportions = {cluster: [0 if sum(total) == 0 else total[cl]/sum(total) for cl in range(kwargs['num_classes'])] for cluster, total in majority_label.items()}
+            if use_majority_voting:
+                
                 y_mc_cand_prob_Icand_id = np.array([majority_label_proportions[cluster] for cluster in node_clusters_Icand_id])
                 y_mc_cand_pred_Icand_id = np.argmax(y_mc_cand_prob_Icand_id, axis=1)
                 y_preds_Icand_id.append(y_mc_cand_pred_Icand_id)
