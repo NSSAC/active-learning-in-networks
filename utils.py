@@ -26,7 +26,11 @@ active_learning_cost_func_types = {
         'inv': lambda x: 1/x,
         'entropy': lambda p_1: np.nan_to_num(-(np.log(p_1)*p_1 + (1-p_1)*np.log(1-p_1)))
         }
-
+early_stopping_funcs = {
+        'equal': lambda observed_value, target_value: observed_value == target_value,
+        'gte': lambda observed_value, target_value: observed_value >= target_value,
+        'lte': lambda observed_value, target_value: observed_value <= target_value,
+        }
 
 #def entropy(p, base=2, epsilon=1e-10):
 #    """
@@ -1366,7 +1370,7 @@ class AlfNet:
                     else:
                         # If there are clusters with non-zero disagreement scores, have those provide samples proportional to their scores
                         for _, cluster in selected_top_clusters:
-                            scaled_number_of_nodes = int(batch_size*disagreemenet_scores_summed_per_cluster[cluster]/sum_top_clusters_disagreemenet_scores)
+                            scaled_number_of_nodes = int(batch_size*disagreemenet_scores_scaled_per_cluster[cluster][0]/sum_top_clusters_disagreemenet_scores)
                             choices_per_cluster[cluster] = min(scaled_number_of_nodes, cluster_train_id_lists[cluster].shape[0])
                     
                     i = 0
@@ -1394,6 +1398,7 @@ class AlfNet:
 
             query_train_id_Iquery_id = np.array(candidate_train_id_list_Icand_id)[candidate_ids]
 
+        assert(query_train_id_Iquery_id.shape[0]<=batch_size)
         return query_train_id_Iquery_id
 
 import igraph
@@ -1402,8 +1407,23 @@ def cluster_metis(relationships, data_df_Inum_id, source_col_label, target_col_l
     os.environ['METIS_DLL'] = os.environ['HOME']+'/.local/lib/libmetis.so'
     import metis
     num_communities = kwargs['num_communities']
-    g = nx.from_pandas_edgelist(relationships, source=source_col_label, target=target_col_label, create_using=nx.Graph() if not directed else nx.DiGraph())
-    _, parts = metis.part_graph(g, nparts=num_communities, recursive=True) 
+    g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=False, use_vids=True)
+    csr = g.get_adjacency_sparse()
+    n = data_df_Inum_id.shape[0]
+    nvtxs = metis.idx_t(n)
+    ncon = metis.idx_t(1)
+    xadj = (metis.idx_t*(n+1))()
+    for i, x in enumerate(csr.indptr):
+        xadj[i] = x
+
+    adjncy = (metis.idx_t*(2*xadj[n]))()
+    for i, x in enumerate(csr.indices):
+        adjncy[i] = x
+    vwgt=None
+    vsize=None
+    adjwgt=None
+    g_metis = metis.METIS_Graph(nvtxs, ncon, xadj, adjncy, vwgt, vsize, adjwgt)
+    _, parts = metis.part_graph(g_metis , nparts=num_communities, recursive=True) 
     return np.array(parts)
 def cluster_igraph(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
     g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]])
