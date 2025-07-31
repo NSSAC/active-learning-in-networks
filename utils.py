@@ -93,7 +93,49 @@ active_learning_cost_func_types = {
 #    # Calculate KL divergence: sum(p * log(p/q))
 #    kl = np.sum(p * np.log(p / q), axis=1)
 #    
-#    return kl
+    #return kl
+def co_entropy(y_preds, y_probs, num_classes):
+    #kl_pq = kl_divergence(y_probs[0], y_probs[1])
+    #kl_qp = kl_divergence(y_probs[1], y_probs[0])
+    p_entropy = entropy(y_probs[0], axis=1)
+    return p_entropy
+def cc_entropy(y_preds, y_probs, num_classes):
+    #kl_pq = kl_divergence(y_probs[0], y_probs[1])
+    #kl_qp = kl_divergence(y_probs[1], y_probs[0])
+    q_entropy = entropy(y_probs[1], axis=1)
+    return q_entropy
+def max_entropy(y_preds, y_probs, num_classes):
+    #kl_pq = kl_divergence(y_probs[0], y_probs[1])
+    #kl_qp = kl_divergence(y_probs[1], y_probs[0])
+    p_entropy = entropy(y_probs[0], axis=1)
+    q_entropy = entropy(y_probs[1], axis=1)
+    return np.max([p_entropy.reshape(-1),q_entropy.reshape(-1)], axis=0)
+def avg_entropy(y_preds, y_probs, num_classes):
+    #kl_pq = kl_divergence(y_probs[0], y_probs[1])
+    #kl_qp = kl_divergence(y_probs[1], y_probs[0])
+    p_entropy = entropy(y_probs[0], axis=1)
+    q_entropy = entropy(y_probs[1], axis=1)
+    return (p_entropy+q_entropy)/2
+def qbc_to_max_us(y_preds, y_probs, num_classes):
+    epsilon=1e-12
+    disagreed_y = y_preds[0] != y_preds[1]
+    model_1_entropy = entropy(y_probs[1], axis=1)
+    model_2_entropy = entropy(y_probs[0], axis=1)
+    avg_ss = np.max([model_1_entropy.reshape(-1),model_2_entropy.reshape(-1)], axis=0)
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        avg_ss  [~disagreed_y] = epsilon
+    return avg_ss   
+def qbc_to_avg_us(y_preds, y_probs, num_classes):
+    epsilon=1e-12
+    disagreed_y = y_preds[0] != y_preds[1]
+    model_1_entropy = entropy(y_probs[1], axis=1)
+    model_2_entropy = entropy(y_probs[0], axis=1)
+    avg_ss = (model_1_entropy+model_2_entropy)/2
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        avg_ss  [~disagreed_y] = epsilon
+    return avg_ss   
 
 def bi_entropy_avg_entropy_scaled(y_preds, y_probs, num_classes):
     #kl_pq = kl_divergence(y_probs[0], y_probs[1])
@@ -104,6 +146,14 @@ def bi_entropy_avg_entropy_scaled(y_preds, y_probs, num_classes):
     q_entropy = entropy(y_probs[1], axis=1)
     return (pq_entropy+qp_entropy)/2 + (p_entropy+q_entropy)/2
 
+def qbc_to_co_us(y_preds, y_probs, num_classes):
+    epsilon=1e-12
+    disagreed_y = y_preds[0] != y_preds[1]
+    model_0_entropy = entropy(y_probs[0], axis=1)
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        model_0_entropy[~disagreed_y] = epsilon
+    return model_0_entropy
 def qbc_to_us(y_preds, y_probs, num_classes):
     epsilon=1e-12
     disagreed_y = y_preds[0] != y_preds[1]
@@ -135,8 +185,15 @@ disagreement_functions  = {
         'alfnet': alfnet_disagreement,
         'bi_entropy': bi_entropy,
         'jensenshannon': jensenshannon_metric,
+        'co_entropy': co_entropy,
+        'cc_entropy': cc_entropy,
+        'avg_entropy': avg_entropy,
+        'max_entropy': max_entropy,
         'bi_entropy_avg_entropy_scaled': bi_entropy_avg_entropy_scaled,
+        'qbc_to_co_us': qbc_to_co_us,
         'qbc_to_us': qbc_to_us,
+        'qbc_to_avg_us': qbc_to_avg_us,
+        'qbc_to_max_us': qbc_to_max_us,
         }
 
 SOURCES_PREFIX=['Bahamas Leaks', 'Offshore Leaks', 'Panama Papers', 'Pandora Papers', 'Paradise Papers']
@@ -1341,7 +1398,7 @@ def cluster_igraph(relationships, data_df_Inum_id, source_col_label, target_col_
 def single_cluster(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
     return [0]*data_df_Inum_id.shape[0]
 
-def interm_label(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itrain_id, sub_features):
+def interm_label(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itrain_id, sub_features, **kwargs):
     # all nodes (train and test) get a missing label initially
     y_interm_Inum_id = np.array([MISSING_LABEL for i in range(data_df_Inum_id.shape[0])] )
     for train_id, num_id in enumerate(X_train_idx_Itrain_id):
@@ -1350,7 +1407,7 @@ def interm_label(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itra
     predictions = co_clf.predict(data_df_Inum_id.loc[num_id_missing_labels.flatten(), sub_features])
     y_interm_Inum_id[num_id_missing_labels.flatten()] = predictions
     return y_interm_Inum_id
-def interm_prob(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itrain_id, sub_features):
+def interm_prob(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itrain_id, sub_features, **kwargs):
     # all nodes (train and test) get a missing label initially
     y_interm_Inum_id = np.array([MISSING_LABEL for i in range(data_df_Inum_id.shape[0])] )
     for train_id, num_id in enumerate(X_train_idx_Itrain_id):
@@ -1359,6 +1416,29 @@ def interm_prob(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itrai
     predictions = co_clf.predict_proba(data_df_Inum_id.loc[num_id_missing_labels, sub_features])
     y_interm_Inum_id[num_id_missing_labels] = predictions[:, 1]
     return y_interm_Inum_id
+#feature_map = None
+#csr = None
+#def interm_label_scaled(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itrain_id, sub_features, **kwargs):
+#    global feature_map
+#    global csr
+#    feat = kwargs['scaling_feature']
+#    if feature_map is None:
+#        feature_map = {num_id: value for num_id, value in enumerate(data_df_Inum_id[feat])}
+#
+#        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=False, use_vids=True)
+#        csr = g.get_adjacency_sparse()
+#
+#    source_col_label = kwargs['source_col_label']
+#    target_col_label = kwargs['target_col_label']
+#    # all nodes (train and test) get a missing label initially
+#    y_interm_Inum_id = np.array([MISSING_LABEL for i in range(data_df_Inum_id.shape[0])] )
+#    for train_id, num_id in enumerate(X_train_idx_Itrain_id):
+#        y_interm_Inum_id[num_id] = y_revealed_Itrain_id[train_id]
+#    num_id_missing_labels  = np.argwhere(np.isnan(y_interm_Inum_id)).flatten()
+#    predictions = co_clf.predict_proba(data_df_Inum_id.loc[num_id_missing_labels, sub_features])
+#
+#    y_interm_Inum_id[num_id_missing_labels] = predictions[:, 1]
+#    return y_interm_Inum_id
 random_walk_for_this_func = None
 def aggregate_count_nhop_neighbors_prob(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
     global random_walk_for_this_func 
@@ -1381,7 +1461,6 @@ def aggregate_count_nhop_neighbors_prob(relationships, source_col_label, target_
         random_walk_for_this_func = total_neighbors
     indptr = random_walk_for_this_func .indptr
     indices = random_walk_for_this_func .indices
-    # TODO: optimize by iterating only once and summing twice
     y_indices = y_interm_Inum_id[indices]
     for i in range(data_df_I.shape[0]):
         if indptr[i+1]!=indptr[i]:
@@ -1389,6 +1468,43 @@ def aggregate_count_nhop_neighbors_prob(relationships, source_col_label, target_
             total_probs = y_indices[indptr[i]:indptr[i+1]].sum()
             proportions[i] = total_probs/total
     new_columns = ['agg_prb']
+    agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
+    data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
+    return data_df_agg_I, new_columns
+scale_array_Inum_id = None
+def aggregate_count_nhop_neighbors_scaled(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
+    global random_walk_for_this_func 
+    global scale_array_Inum_id 
+    feat = kwargs['scaling_feature']
+    num_nodes = data_df_I.shape[0]
+    proportions = {u: 0.0 for u in range(num_nodes) }
+    if 'force_directed' in kwargs.keys() and 'force_undirected' in kwargs.keys():
+        raise ValueError("Either force directed or undirected")
+    forced_directionality = True if ('force_directed' in kwargs.keys() or 'force_undirected' in kwargs.keys()) else False
+    directed = directed if not forced_directionality else 'force_directed' in kwargs.keys()
+    hops = kwargs['hops']
+    if random_walk_for_this_func is None:
+        print(f"Aggregation function: Directed={directed}, Hops={hops}")
+        scale_array_Inum_id  = data_df_I[feat].to_numpy()
+        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
+        csr = g.get_adjacency_sparse()
+        nhop = csr.copy()
+        total_neighbors = csr.copy()
+        for i in range(kwargs['hops']-1):
+            nhop = nhop  @ csr
+            total_neighbors+=nhop
+        random_walk_for_this_func = total_neighbors
+    indptr = random_walk_for_this_func .indptr
+    indices = random_walk_for_this_func .indices
+    y_indices = y_interm_Inum_id[indices]
+    feat_indices = scale_array_Inum_id[indices] # for each node, its degree
+    feat_times_y_indices = y_indices * feat_indices
+    for i in range(data_df_I.shape[0]):
+        if indptr[i+1]!=indptr[i]:
+            total_feat = feat_indices[indptr[i]:indptr[i+1]].sum()
+            total_feat_times_y = feat_times_y_indices[indptr[i]:indptr[i+1]].sum()
+            proportions[i] = [(total_feat-total_feat_times_y)/total_feat, total_feat_times_y/total_feat]
+    new_columns = ['agg_0', 'agg_1']
     agg_df = pd.DataFrame.from_dict(proportions, orient='index', columns = new_columns)
     data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
     return data_df_agg_I, new_columns
@@ -1612,6 +1728,7 @@ active_learning_cc_aggregate_functions = {
         #'nhop_neighborhood_d':aggregate_count_nhop_neighbors_d,
         #'nhop_neighborhood_ud':aggregate_count_nhop_neighbors_ud,
         'nhop_neighborhood_prob' :aggregate_count_nhop_neighbors_prob,
+        'nhop_neighborhood_scaled':aggregate_count_nhop_neighbors_scaled,
         'nhop_neighborhood':aggregate_count_nhop_neighbors,
         'nhop_neighborhood_sep':aggregate_count_nhop_neighbors_seperate
         }

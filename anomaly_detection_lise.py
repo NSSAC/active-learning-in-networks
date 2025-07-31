@@ -157,6 +157,7 @@ parser.add_argument('--active_learning_sampling_strategy_kwargs', type=json.load
 parser.add_argument('--active_learning_clustering', type=str, choices=clustering.keys(), required=False, default='nop')
 parser.add_argument('--active_learning_clustering_kwargs', type=json.loads, default={})
 parser.add_argument('--active_learning_interm_function', type=str, choices=active_learning_interm_functions.keys(), default=None)
+parser.add_argument('--active_learning_interm_function_kwargs', type=json.loads, default={})
 parser.add_argument('--active_learning_cc_aggregate_function', type=str, choices=active_learning_cc_aggregate_functions.keys(), default=None)
 parser.add_argument('--active_learning_cc_aggregate_function_kwargs', type=json.loads, default={})
 
@@ -247,6 +248,7 @@ if active_learning:
     active_learning_clustering = clustering[args.active_learning_clustering]
     active_learning_clustering_kwargs = args.active_learning_clustering_kwargs
     active_learning_interm_function = active_learning_interm_functions[args.active_learning_interm_function]
+    active_learning_interm_function_kwargs = args.active_learning_interm_function_kwargs
     active_learning_cc_aggregate_function = active_learning_cc_aggregate_functions[args.active_learning_cc_aggregate_function]
     active_learning_cc_aggregate_function_kwargs = args.active_learning_cc_aggregate_function_kwargs 
     active_learning_oracle_strategy = active_learning_oracle_strategies[args.active_learning_oracle_strategy]
@@ -467,7 +469,7 @@ for sub_features in feature_sets:
             else:
                 co_clf.fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
             # Find interm labels
-            y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
+            y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features, **active_learning_interm_function_kwargs)
             # Aggregate data using interm labels
             data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0],**active_learning_cc_aggregate_function_kwargs)
             sub_features_cc = sub_features+agg_features_names
