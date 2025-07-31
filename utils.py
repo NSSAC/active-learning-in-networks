@@ -888,6 +888,8 @@ def active_learning_full_labeling(y_true, **kwargs):
     sample_from_P_0 = (samples< S ).astype(int)
     return sample_from_P_0.to_numpy()
 def active_learning_oracle_perfect(y_true, query_train_id_Iquery_id, entity_id_col_label, full_features, **kwargs):
+    if len(query_train_id_Iquery_id) == 0:
+        return np.array([]), 0, 0, 0, 0, 0, pd.Series(np.array([])), pd.Series(np.array([])), []
     return y_true[query_train_id_Iquery_id],  query_train_id_Iquery_id.shape[0]-y_true[ query_train_id_Iquery_id].sum(), y_true[ query_train_id_Iquery_id].sum(), 0, 0, 0, full_features[ entity_id_col_label].iloc[ query_train_id_Iquery_id], np.zeros(( query_train_id_Iquery_id.shape[0])), []
 
 def try_to_convert_to_number(v):
@@ -1696,6 +1698,8 @@ def aggregate_count_neighbors(relationships, source_col_label, target_col_label,
     data_df_agg_I = pd.concat([data_df_I, agg_df], axis=1)
     return data_df_agg_I, new_columns
 
+def active_learning_full_information(y_true_train_Itrain_id, **kwargs):
+    return y_true_train_Itrain_id
 def active_learning_easy_start(y_true_train_Itrain_id, **kwargs):
     random_state : np.random.RandomState
     random_state = kwargs['random_state']

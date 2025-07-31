@@ -16,7 +16,7 @@ from functools import partial
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, active_learning_interm_functions, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, RandomSampler, USPlusGNN, USPlusGNNScores, US, cluster_metis, active_learning_easy_start
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, active_learning_interm_functions, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, RandomSampler, USPlusGNN, USPlusGNNScores, US, cluster_metis, active_learning_easy_start, active_learning_full_information
 from ml import methods
 
 import argparse
@@ -36,7 +36,8 @@ active_learning_initial_labeling_strategies = {
         'active_learning_full_labeling': active_learning_full_labeling,
         'active_learning_threshold_labeling': active_learning_threshold_labeling,
         'active_learning_full_missing_value': active_learning_full_missing_value,
-        'active_learning_easy_start': active_learning_easy_start
+        'active_learning_easy_start': active_learning_easy_start,
+        'active_learning_full_information':active_learning_full_information
         }
 
 clustering = {
@@ -517,14 +518,38 @@ for sub_features in feature_sets:
                     fout.write(json.dumps(log_output)+'\n')
             t+=1
 
+        # Train CO
+        if active_learning_partial_fit :
+            co_clf.partial_fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
+        else:
+            co_clf.fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
         # Find interm labels
         y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
         # Aggregate data using interm labels
         data_df_agg_I, agg_features_names = aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0])
         sub_features_cc = sub_features+agg_features_names
+        X_train_cc = turn_to_ndarray(data_df_agg_I.loc[X_train_num_id_Itrain_id, sub_features_cc])
         X_test_cc = turn_to_ndarray(data_df_agg_I.loc[X_test_num_id_Itest_id, sub_features_cc])
+        std_cols_cc = [i for i, col in enumerate(sub_features_cc) if col in std_feature_columns or col in agg_features_names]
+        std_cols_names_cc = [col for _, col in enumerate(sub_features_cc) if col in std_feature_columns or col in agg_features_names]
+        cat_cols_cc = [i for i, col in enumerate(sub_features_cc) if col in categorical_feature_columns]
+        cat_cols_names_cc = [col for _, col in enumerate(sub_features_cc) if col in categorical_feature_columns]
+        if cc_clf is None:
+            cc_clf = SklearnClassifier(method(None, None, None, None, std_cols_cc, cat_cols_cc, random_state=ml_method_random_state, class_weight=class_weight, return_model_only=True), classes=np.unique(labels_df_Inum_id))
+        cc_clf.fit(X_train_cc, y_train_revealed_Itrain_id)
         y_prob = y_score = cc_clf.predict_proba(X_test_cc)[:, 1]
         y_pred = cc_clf.predict(X_test_cc)
+        if log is not None:
+            interm_stats = evaluate_predictions(y_true=y_test_Itest_id, y_score=y_prob, y_pred=y_pred, y_prob=y_prob)
+            interm_stats = {key: float(val) for key, val in interm_stats.items()}
+            e = time()
+            vars_args = vars(args)
+            if 'cluster_membership_Inum_id' in vars_args['active_learning_sampling_strategy_kwargs'].keys():
+                del vars_args['active_learning_sampling_strategy_kwargs']['cluster_membership_Inum_id']
+            log_output = interm_stats | vars_args
+            log_output['cycle'] = t
+            with open(log, 'a') as fout:
+                fout.write(json.dumps(log_output)+'\n')
         if path_to_save_model is not None:
             with open(path_to_save_model, 'wb') as fout:
                 pickle.dump(cc_clf.estimator_, fout)
