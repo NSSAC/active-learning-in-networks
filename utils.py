@@ -1,4 +1,8 @@
 import time
+import igraph as ig
+from typing import List, Dict, Tuple, Optional, Set
+from collections import defaultdict
+
 from sklearn import clone
 from skactiveml.pool import UncertaintySampling
 from sklearn.preprocessing import StandardScaler
@@ -125,6 +129,50 @@ def get_disagreement_ranking(y_preds, y_probs, num_classes):
     sum_preds = np.sum([pred.reshape(-1) for pred in y_preds], axis=0)
     disagreemenet_level = np.min([sum_preds, num_models-sum_preds], axis=0)
     return disagreemenet_level/num_classes
+def qbc_to_co_us_scaled(y_preds, y_probs, num_classes):
+    epsilon=1e-12
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+    max_disagreement_ranking = max(disagreement_ranking)
+    disagreed_y = max_disagreement_ranking == disagreement_ranking
+    model_0_entropy = entropy(y_probs[0], axis=1)
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        model_0_entropy[~disagreed_y] = epsilon*model_0_entropy[~disagreed_y]
+    return model_0_entropy
+def qbc_to_us_scaled(y_preds, y_probs, num_classes):
+    epsilon=1e-12
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+    max_disagreement_ranking = max(disagreement_ranking)
+    disagreed_y = max_disagreement_ranking == disagreement_ranking
+    model_1_entropy = entropy(y_probs[1], axis=1)
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        model_1_entropy[~disagreed_y] = epsilon*model_1_entropy[~disagreed_y]
+    return model_1_entropy
+def qbc_to_max_us_scaled(y_preds, y_probs, num_classes):
+    epsilon=1e-12
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+    max_disagreement_ranking = max(disagreement_ranking)
+    disagreed_y = max_disagreement_ranking == disagreement_ranking
+    model_1_entropy = entropy(y_probs[1], axis=1)
+    model_2_entropy = entropy(y_probs[0], axis=1)
+    avg_ss = np.max([model_1_entropy.reshape(-1),model_2_entropy.reshape(-1)], axis=0)
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        avg_ss  [~disagreed_y] = epsilon*avg_ss  [~disagreed_y]
+    return avg_ss   
+def qbc_to_avg_us_scaled(y_preds, y_probs, num_classes):
+    epsilon=1e-12
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+    max_disagreement_ranking = max(disagreement_ranking)
+    disagreed_y = max_disagreement_ranking == disagreement_ranking
+    model_1_entropy = entropy(y_probs[1], axis=1)
+    model_2_entropy = entropy(y_probs[0], axis=1)
+    avg_ss = (model_1_entropy+model_2_entropy)/2
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        avg_ss  [~disagreed_y] = epsilon*avg_ss  [~disagreed_y]
+    return avg_ss   
 def qbc_to_co_us(y_preds, y_probs, num_classes):
     epsilon=1e-12
     disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
@@ -210,6 +258,10 @@ disagreement_functions  = {
         'qbc_to_us': qbc_to_us,
         'qbc_to_avg_us': qbc_to_avg_us,
         'qbc_to_max_us': qbc_to_max_us,
+        'qbc_to_co_us_scaled': qbc_to_co_us_scaled,
+        'qbc_to_us_scaled': qbc_to_us_scaled,
+        'qbc_to_avg_us_scaled': qbc_to_avg_us_scaled,
+        'qbc_to_max_us_scaled': qbc_to_max_us_scaled,
         }
 
 SOURCES_PREFIX=['Bahamas Leaks', 'Offshore Leaks', 'Panama Papers', 'Pandora Papers', 'Paradise Papers']
@@ -1401,13 +1453,198 @@ class AlfNet:
         assert(query_train_id_Iquery_id.shape[0]<=batch_size)
         return query_train_id_Iquery_id
 
-import igraph
 import leidenalg
+
+
+class RecursiveModularityClustering:
+    """
+    Implements recursive clustering based on modularity optimization
+    using the Leiden algorithm, following the approach described in the paper.
+    
+    This implementation correctly calculates modularity changes with respect
+    to the original graph, not just subgraphs.
+    """
+    
+    def __init__(self, min_cluster_size: int = 200):
+        """
+        Initialize the clustering algorithm.
+        
+        Args:
+            min_cluster_size: Minimum cluster size (θ in the paper)
+        """
+        self.min_cluster_size = min_cluster_size
+        self.original_graph = None
+        self.current_partition = None
+        self.final_clusters = []
+        
+    def fit(self, graph: ig.Graph) -> Dict[int, int]:
+        """
+        Perform recursive modularity clustering on the graph.
+        
+        Args:
+            graph: igraph.Graph object
+            
+        Returns:
+            Dictionary mapping node indices to cluster IDs
+        """
+        self.original_graph = graph
+        n_nodes = graph.vcount()
+        
+        # Initialize with all nodes in one cluster
+        self.current_partition = {0: list(range(n_nodes))}
+        
+        # Start recursive clustering
+        clusters_to_process = [0]
+        next_cluster_id = 1
+        
+        while clusters_to_process:
+            cluster_id = clusters_to_process.pop(0)
+            cluster_nodes = self.current_partition[cluster_id]
+            
+            # Skip if cluster is too small
+            if len(cluster_nodes) <= self.min_cluster_size:
+                continue
+            
+            # Try to split this cluster
+            split_result = self._try_split_cluster(cluster_id, next_cluster_id)
+            
+            if split_result is not None:
+                # Split was successful
+                new_cluster_ids = split_result
+                clusters_to_process.extend(new_cluster_ids)
+                next_cluster_id = max(new_cluster_ids) + 1
+        
+        # Create final mapping
+        final_mapping = {}
+        for cluster_id, nodes in self.current_partition.items():
+            for node in nodes:
+                final_mapping[node] = cluster_id
+                
+        return final_mapping
+    
+    def _try_split_cluster(self, cluster_id: int, next_id: int) -> Optional[List[int]]:
+        """
+        Try to split a cluster if it improves overall modularity.
+        
+        Args:
+            cluster_id: ID of cluster to split
+            next_id: Next available cluster ID
+            
+        Returns:
+            List of new cluster IDs if split, None otherwise
+        """
+        cluster_nodes = self.current_partition[cluster_id]
+        
+        # Calculate current modularity of the entire partition
+        current_modularity = self._calculate_partition_modularity()
+        
+        # Create subgraph and find partition
+        subgraph = self.original_graph.subgraph(cluster_nodes)
+        
+        try:
+            # Find partition of the subgraph
+            sub_partition = leidenalg.find_partition(
+                subgraph, 
+                leidenalg.ModularityVertexPartition
+            )
+            
+            # If only one community found, no split possible
+            if len(sub_partition) <= 1:
+                return None
+                
+        except:
+            return None
+        
+        # Create new partition with the split
+        new_partition = self.current_partition.copy()
+        del new_partition[cluster_id]
+        
+        # Add new subclusters
+        new_cluster_ids = []
+        communities = [list(sub_partition[i]) for i in range(len(sub_partition))]
+        
+        # Check if all resulting clusters would be large enough
+        for community in communities:
+            if len(community) < self.min_cluster_size:
+                return None
+        
+        # Create the new partition
+        for i, community in enumerate(communities):
+            new_id = next_id + i
+            # Map back to original node indices
+            original_indices = [cluster_nodes[j] for j in community]
+            new_partition[new_id] = original_indices
+            new_cluster_ids.append(new_id)
+        
+        # Calculate new modularity
+        new_modularity = self._calculate_partition_modularity(new_partition)
+        
+        # Only split if modularity improves
+        if new_modularity > current_modularity:
+            self.current_partition = new_partition
+            return new_cluster_ids
+        else:
+            return None
+    
+    def _calculate_partition_modularity(self, partition: Optional[Dict[int, List[int]]] = None) -> float:
+        """
+        Calculate modularity of a partition with respect to the original graph.
+        
+        Args:
+            partition: Dictionary mapping cluster IDs to node lists.
+                      If None, uses current_partition
+            
+        Returns:
+            Modularity score
+        """
+        if partition is None:
+            partition = self.current_partition
+            
+        # Create membership array
+        membership = [0] * self.original_graph.vcount()
+        
+        # Map cluster IDs to consecutive integers for igraph
+        cluster_mapping = {}
+        for idx, (cluster_id, nodes) in enumerate(partition.items()):
+            cluster_mapping[cluster_id] = idx
+            for node in nodes:
+                membership[node] = idx
+        
+        # Create VertexClustering and calculate modularity
+        clustering = ig.VertexClustering(self.original_graph, membership)
+        return clustering.modularity
+    
+    def get_cluster_sizes(self) -> List[int]:
+        """Get the sizes of all final clusters."""
+        return [len(nodes) for nodes in self.current_partition.values()]
+    
+    def get_cluster_statistics(self) -> Dict:
+        """Get statistics about the clustering."""
+        sizes = self.get_cluster_sizes()
+        return {
+            'n_clusters': len(self.current_partition),
+            'mean_size': np.mean(sizes),
+            'median_size': np.median(sizes),
+            'min_size': np.min(sizes),
+            'max_size': np.max(sizes),
+            'std_size': np.std(sizes)
+        }
+
+
+def cluster_leiden_paper(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
+    num_communities = kwargs['num_communities']
+    g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=False, use_vids=True)
+    partitioner = RecursiveModularityClustering()
+    part_dict = partitioner.fit(g)
+    assert(len(part_dict) == g.vcount())
+    part = [part_dict[i] for i in range(len(part_dict))]
+    return np.array(part)
+
 def cluster_metis(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
     os.environ['METIS_DLL'] = os.environ['HOME']+'/.local/lib/libmetis.so'
     import metis
     num_communities = kwargs['num_communities']
-    g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=False, use_vids=True)
+    g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=False, use_vids=True)
     csr = g.get_adjacency_sparse()
     n = data_df_Inum_id.shape[0]
     nvtxs = metis.idx_t(n)
@@ -1426,7 +1663,7 @@ def cluster_metis(relationships, data_df_Inum_id, source_col_label, target_col_l
     _, parts = metis.part_graph(g_metis , nparts=num_communities, recursive=True) 
     return np.array(parts)
 def cluster_igraph(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
-    g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]])
+    g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]])
     num_communities = kwargs['num_communities']
     part = leidenalg.find_partition(g, leidenalg.ModularityVertexPartition)
     return part.membership
@@ -1486,7 +1723,7 @@ def aggregate_count_nhop_neighbors_prob(relationships, source_col_label, target_
     hops = kwargs['hops']
     if random_walk_for_this_func is None:
         print(f"Aggregation function: Directed={directed}, Hops={hops}")
-        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
+        g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
         csr = g.get_adjacency_sparse()
         nhop = csr.copy()
         total_neighbors = csr.copy()
@@ -1521,7 +1758,7 @@ def aggregate_count_nhop_neighbors_scaled(relationships, source_col_label, targe
     if random_walk_for_this_func is None:
         print(f"Aggregation function: Directed={directed}, Hops={hops}")
         scale_array_Inum_id  = data_df_I[feat].to_numpy()
-        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
+        g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
         csr = g.get_adjacency_sparse()
         nhop = csr.copy()
         total_neighbors = csr.copy()
@@ -1555,7 +1792,7 @@ def aggregate_count_nhop_neighbors_seperate(relationships, source_col_label, tar
     counts = {u: {h: {l:0 for l in range(num_classes)}for h in range(1,hops+1)} for u in range(num_nodes) }
     if nhops is None:
         print(f"Aggregation function: Directed={directed}, Hops={hops}")
-        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
+        g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
         csr = g.get_adjacency_sparse()
         nhops = {}
         nhops[1] = csr.copy()
@@ -1590,7 +1827,7 @@ def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_l
     hops = kwargs['hops']
     if random_walk_for_this_func is None:
         print(f"Aggregation function: Directed={directed}, Hops={hops}")
-        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
+        g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
         csr = g.get_adjacency_sparse()
         nhop = csr.copy()
         total_neighbors = csr.copy()
@@ -1625,7 +1862,7 @@ def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_l
 #    hops = kwargs['hops']
 #    if random_walk_for_this_func is None:
 #        print(f"Aggregation function: Directed={directed}, Hops={hops}")
-#        g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
+#        g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=directed, use_vids=True)
 #        csr = g.get_adjacency_sparse()
 #        nhop = csr.copy()
 #        total_neighbors = csr.copy()
@@ -1689,7 +1926,7 @@ def aggregate_count_nhop_neighbors(relationships, source_col_label, target_col_l
 def aggregate_count_neighbors_ud(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
     num_nodes = data_df_I.shape[0]
     counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
-    g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], False, use_vids=True)
+    g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]], False, use_vids=True)
     adj_csr = g.get_adjacency_sparse()
     indptr = adj_csr.indptr
     indices = adj_csr.indices
@@ -1705,7 +1942,7 @@ def aggregate_count_neighbors_ud(relationships, source_col_label, target_col_lab
 def aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed, data_df_I, y_interm_Inum_id, num_classes, **kwargs):
     num_nodes = data_df_I.shape[0]
     counts = {u: {l:0 for l in range(num_classes)} for u in range(num_nodes) }
-    g = igraph.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed)
+    g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed)
     adj_csr = g.get_adjacency_sparse()
     indptr = adj_csr.indptr
     indices = adj_csr.indices

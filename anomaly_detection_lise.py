@@ -16,7 +16,7 @@ from functools import partial
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, active_learning_interm_functions, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, RandomSampler, USPlusGNN, USPlusGNNScores, US, cluster_metis, active_learning_easy_start, active_learning_full_information, early_stopping_funcs
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, active_learning_interm_functions, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, RandomSampler, USPlusGNN, USPlusGNNScores, US, cluster_metis, active_learning_easy_start, active_learning_full_information, early_stopping_funcs, cluster_leiden_paper
 from ml import methods
 
 import argparse
@@ -43,6 +43,7 @@ active_learning_initial_labeling_strategies = {
 clustering = {
         'nop': single_cluster,
         'edge_betweenness': cluster_igraph,
+        'edge_betweenness_paper': cluster_leiden_paper,
         'edge_betweenness_metis': cluster_metis
         }
 perturb_strategies = {
