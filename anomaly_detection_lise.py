@@ -431,7 +431,7 @@ for sub_features in feature_sets:
         # TODO: make it a strategy later
         candidates_train_id_set_INON = set(np.argwhere(np.isnan(y_train_revealed_Itrain_id)).flatten().tolist())
         def reached_total_cycles(t, candidates_train_id_set_INON):
-            return t >= active_learning_cycles
+            return t >= active_learning_cycles or len(candidates_train_id_set_INON) == 0
         def candidates_is_empty(t, candidates_train_id_set_INON):
             return len(candidates_train_id_set_INON) == 0
         if active_learning_cycles == -1:
@@ -538,7 +538,8 @@ for sub_features in feature_sets:
         # Find interm labels
         y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features)
         # Aggregate data using interm labels
-        data_df_agg_I, agg_features_names = aggregate_count_neighbors(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0])
+        data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0],**active_learning_cc_aggregate_function_kwargs)
+        #data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0])
         sub_features_cc = sub_features+agg_features_names
         X_train_cc = turn_to_ndarray(data_df_agg_I.loc[X_train_num_id_Itrain_id, sub_features_cc])
         X_test_cc = turn_to_ndarray(data_df_agg_I.loc[X_test_num_id_Itest_id, sub_features_cc])
