@@ -452,7 +452,7 @@ for sub_features in feature_sets:
             else:
                 cost = None
                 applied_cost = None
-            query_train_id_Iquery_id = qs.query(X=X_train_Itrain_id, y=y_train_revealed_Itrain_id, clf=co_clf, batch_size=active_learning_batch_size, candidate_train_id_list_Icand_id=candidate_train_id_list_Icand_id, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_Inum_id=data_df_Inum_id, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, X_train_num_id_Itrain_id=X_train_num_id_Itrain_id, labels_df_full=labels_df_Inum_id, node_id_to_num_id_map=node_id_to_num_id_map, methods=methods, directed=directed, vectorization_functions=active_learning_cost_func_types,active_learning_cost_feature=active_learning_cost_feature, cc_clf=cc_clf, X_cc_train=X_train_cc, num_classes=np.unique(labels_df_Inum_id).shape[0],  **(active_learning_sampling_strategy_kwargs | cycle_log))
+            query_train_id_Iquery_id = qs.query(X=X_train_Itrain_id, y=y_train_revealed_Itrain_id, clf=co_clf, batch_size=active_learning_batch_size, candidate_train_id_list_Icand_id=candidate_train_id_list_Icand_id, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_Inum_id=data_df_Inum_id, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, X_train_num_id_Itrain_id=X_train_num_id_Itrain_id, labels_df_full=labels_df_Inum_id, node_id_to_num_id_map=node_id_to_num_id_map, methods=methods, directed=directed, vectorization_functions=active_learning_cost_func_types,active_learning_cost_feature=active_learning_cost_feature, cc_clf=cc_clf, X_cc_train=X_train_cc, num_classes=np.unique(labels_df_Inum_id).shape[0],  **(active_learning_sampling_strategy_kwargs | {'cycle_log':cycle_log}))
             if active_learning_cost_feature is not None:
                 labeling_cost = X_train_full_Itrain_id.iloc[query_train_id_Iquery_id][active_learning_cost_feature].sum()
                 aggregated_labeling_cost += labeling_cost
@@ -474,9 +474,9 @@ for sub_features in feature_sets:
             else:
                 co_clf.fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
             # Find interm labels
-            y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features,  **(active_learning_interm_function_kwargs | cycle_log))
+            y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features,  **(active_learning_interm_function_kwargs | {'cycle_log':cycle_log}))
             # Aggregate data using interm labels
-            data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0], **(active_learning_cc_aggregate_function_kwargs | cycle_log))
+            data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0], **(active_learning_cc_aggregate_function_kwargs | {'cycle_log':cycle_log}))
             sub_features_cc = sub_features+agg_features_names
 
             std_cols_cc = [i for i, col in enumerate(sub_features_cc) if col in std_feature_columns or col in agg_features_names]

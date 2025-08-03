@@ -1456,9 +1456,9 @@ class AlfNetHeirarchical:
             # Come up with a disagreement score for each node
             disagreement_rankings_Icand_id = get_disagreement_ranking(y_preds_Icand_id, y_probs_Icand_id, kwargs['num_classes'])
             disagreement_rankings_counts = get_count_pairs(disagreement_rankings_Icand_id, ascending=False)
-            for r, rank_value, num_candidates_of_rank in enumerate(disagreement_rankings_counts):
-                kwargs['cycle_log'][f'rank_{r}'] = rank_value
-                kwargs['cycle_log'][f'rank_{r}_num_candidates'] = num_candidates_of_rank
+            for r, (rank_value, num_candidates_of_rank) in enumerate(disagreement_rankings_counts):
+                kwargs['cycle_log'][f'rank_{r}'] = float(rank_value)
+                kwargs['cycle_log'][f'rank_{r}_num_candidates'] = int(num_candidates_of_rank)
             remaining_samples = batch_size
             disgreement_function = disagreement_functions[kwargs['disagreement_function']]
             rank = 0
