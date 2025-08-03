@@ -16,7 +16,7 @@ from functools import partial
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
-from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, active_learning_interm_functions, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, RandomSampler, USPlusGNN, USPlusGNNScores, US, cluster_metis, active_learning_easy_start, active_learning_full_information, early_stopping_funcs, cluster_leiden_paper
+from utils import evaluate_predictions, powerset, change_to_ohe, flatten, dumb_perturb_flip_0_to_1, dumb_perturb_flip_1_to_0, feature_perturb_flip, feature_perturb_set, random_perturb_set, feature_perturb_set_correctly, active_learning_full_labeling, active_learning_full_missing_value, turn_to_ndarray, active_learning_threshold_labeling, multi_feature_perturb_flip, multi_feature_std_perturb_flip, multi_feature_std_sum_squares_perturb_flip, active_learning_oracle_perfect, active_learning_oracle_uniform, active_learning_oracle_nonuniform_label, process_mapping, active_learning_oracle_nonuniform_feature_bins, error_prob_feature_functional_map, active_learning_oracle_nonuniform_feature_functional, persistent_error_prob_array, feature_perturb_set_correctly_with_error, perturb_set_correctly_with_error, active_learning_oracle_bias, USPlusGNNTakeTwo, cluster_igraph, single_cluster, active_learning_interm_functions, aggregate_count_neighbors, AlfNet, active_learning_cc_aggregate_functions, USCC, RandomSampler, USPlusGNN, USPlusGNNScores, US, cluster_metis, active_learning_easy_start, active_learning_full_information, early_stopping_funcs, cluster_leiden_paper, AlfNetHeirarchical
 from ml import methods
 
 import argparse
@@ -66,6 +66,7 @@ active_learning_sampling_strategies = {
         'random_sampling': RandomSampler,
         'us_plus_gnn':USPlusGNN,
         'us_plus_gnn_scores':USPlusGNNScores,
+        'alfneth': AlfNetHeirarchical,
         'alfnet': AlfNet,
         'us_cc': USCC
         }
@@ -441,6 +442,7 @@ for sub_features in feature_sets:
         t = 0
         cu_oracle_total_errors, cu_oracle_zero_to_one_errors, cu_oracle_one_to_zero_errors, cu_oracle_zero_queries, cu_oracle_one_queries = 0, 0, 0, 0, 0
         while not termination_condition(t, candidates_train_id_set_INON):
+            cycle_log = {}
             s = time()
             candidate_train_id_list_Icand_id = list(candidates_train_id_set_INON)
             if active_learning_cost_feature is not None:
@@ -450,7 +452,7 @@ for sub_features in feature_sets:
             else:
                 cost = None
                 applied_cost = None
-            query_train_id_Iquery_id = qs.query(X=X_train_Itrain_id, y=y_train_revealed_Itrain_id, clf=co_clf, batch_size=active_learning_batch_size, candidate_train_id_list_Icand_id=candidate_train_id_list_Icand_id, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_Inum_id=data_df_Inum_id, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, X_train_num_id_Itrain_id=X_train_num_id_Itrain_id, labels_df_full=labels_df_Inum_id, node_id_to_num_id_map=node_id_to_num_id_map, methods=methods, directed=directed, vectorization_functions=active_learning_cost_func_types,active_learning_cost_feature=active_learning_cost_feature, cc_clf=cc_clf, X_cc_train=X_train_cc, num_classes=np.unique(labels_df_Inum_id).shape[0], **active_learning_sampling_strategy_kwargs)
+            query_train_id_Iquery_id = qs.query(X=X_train_Itrain_id, y=y_train_revealed_Itrain_id, clf=co_clf, batch_size=active_learning_batch_size, candidate_train_id_list_Icand_id=candidate_train_id_list_Icand_id, fit_clf=active_learning_fit_us, utility_weight=applied_cost, data_df_Inum_id=data_df_Inum_id, relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, X_train_num_id_Itrain_id=X_train_num_id_Itrain_id, labels_df_full=labels_df_Inum_id, node_id_to_num_id_map=node_id_to_num_id_map, methods=methods, directed=directed, vectorization_functions=active_learning_cost_func_types,active_learning_cost_feature=active_learning_cost_feature, cc_clf=cc_clf, X_cc_train=X_train_cc, num_classes=np.unique(labels_df_Inum_id).shape[0],  **(active_learning_sampling_strategy_kwargs | cycle_log))
             if active_learning_cost_feature is not None:
                 labeling_cost = X_train_full_Itrain_id.iloc[query_train_id_Iquery_id][active_learning_cost_feature].sum()
                 aggregated_labeling_cost += labeling_cost
@@ -472,9 +474,9 @@ for sub_features in feature_sets:
             else:
                 co_clf.fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
             # Find interm labels
-            y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features, **active_learning_interm_function_kwargs)
+            y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features,  **(active_learning_interm_function_kwargs | cycle_log))
             # Aggregate data using interm labels
-            data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0],**active_learning_cc_aggregate_function_kwargs)
+            data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0], **(active_learning_cc_aggregate_function_kwargs | cycle_log))
             sub_features_cc = sub_features+agg_features_names
 
             std_cols_cc = [i for i, col in enumerate(sub_features_cc) if col in std_feature_columns or col in agg_features_names]
@@ -499,7 +501,7 @@ for sub_features in feature_sets:
             # log
             if log is not None and t%log_freq == 0:
                 e = time()
-                log_output = interm_stats | vars_args
+                log_output = interm_stats | vars_args | cycle_log
                 log_output['cycle'] = t
                 log_output['labeling_cost'] = labeling_cost
                 log_output['aggregated_labeling_cost'] = aggregated_labeling_cost 
