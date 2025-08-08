@@ -102,23 +102,23 @@ early_stopping_funcs = {
 #    kl = np.sum(p * np.log(p / q), axis=1)
 #    
     #return kl
-def co_entropy(y_preds, y_probs, num_classes):
+def co_entropy(y_preds, y_probs, disagreement_num_classes, **kwargs):
     #kl_pq = kl_divergence(y_probs[0], y_probs[1])
     #kl_qp = kl_divergence(y_probs[1], y_probs[0])
     p_entropy = entropy(y_probs[0], axis=1)
     return p_entropy
-def cc_entropy(y_preds, y_probs, num_classes):
+def cc_entropy(y_preds, y_probs, disagreement_num_classes, **kwargs):
     #kl_pq = kl_divergence(y_probs[0], y_probs[1])
     #kl_qp = kl_divergence(y_probs[1], y_probs[0])
     q_entropy = entropy(y_probs[1], axis=1)
     return q_entropy
-def max_entropy(y_preds, y_probs, num_classes):
+def max_entropy(y_preds, y_probs, disagreement_num_classes, **kwargs):
     #kl_pq = kl_divergence(y_probs[0], y_probs[1])
     #kl_qp = kl_divergence(y_probs[1], y_probs[0])
     p_entropy = entropy(y_probs[0], axis=1)
     q_entropy = entropy(y_probs[1], axis=1)
     return np.max([p_entropy.reshape(-1),q_entropy.reshape(-1)], axis=0)
-def avg_entropy(y_preds, y_probs, num_classes):
+def avg_entropy(y_preds, y_probs, disagreement_num_classes, **kwargs):
     #kl_pq = kl_divergence(y_probs[0], y_probs[1])
     #kl_qp = kl_divergence(y_probs[1], y_probs[0])
     p_entropy = entropy(y_probs[0], axis=1)
@@ -133,8 +133,8 @@ def get_disagreement_ranking(y_preds, y_probs, num_classes):
     sum_preds = np.sum([pred.reshape(-1) for pred in y_preds], axis=0)
     disagreemenet_level = np.min([sum_preds, num_models-sum_preds], axis=0)
     return disagreemenet_level/num_classes
-def qbc_to_co_us_scaledv2(y_preds, y_probs, num_classes):
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_co_us_scaledv2(y_preds, y_probs, disagreement_num_classes):
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_0_entropy = entropy(y_probs[0], axis=1)
@@ -145,8 +145,8 @@ def qbc_to_co_us_scaledv2(y_preds, y_probs, num_classes):
         max_non_d = d.max()
         metric[disagreed_y] = metric[disagreed_y]+max_non_d
     return metric
-def qbc_to_us_scaledv2(y_preds, y_probs, num_classes):
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_us_scaledv2(y_preds, y_probs, disagreement_num_classes):
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_1_entropy = entropy(y_probs[1], axis=1)
@@ -157,8 +157,8 @@ def qbc_to_us_scaledv2(y_preds, y_probs, num_classes):
         max_non_d = d.max()
         metric[disagreed_y] = metric[disagreed_y]+max_non_d
     return metric
-def qbc_to_max_us_scaledv2(y_preds, y_probs, num_classes):
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_max_us_scaledv2(y_preds, y_probs, disagreement_num_classes):
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_1_entropy = entropy(y_probs[1], axis=1)
@@ -171,8 +171,8 @@ def qbc_to_max_us_scaledv2(y_preds, y_probs, num_classes):
         max_non_d = d.max()
         metric[disagreed_y] = metric[disagreed_y]+max_non_d
     return metric
-def qbc_to_avg_us_scaledv2(y_preds, y_probs, num_classes):
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_avg_us_scaledv2(y_preds, y_probs, disagreement_num_classes):
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_1_entropy = entropy(y_probs[1], axis=1)
@@ -185,9 +185,9 @@ def qbc_to_avg_us_scaledv2(y_preds, y_probs, num_classes):
         max_non_d = d.max()
         metric[disagreed_y] = metric[disagreed_y]+max_non_d
     return metric
-def qbc_to_co_us_scaled(y_preds, y_probs, num_classes):
-    epsilon=1e-12
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_co_us_scaled(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_0_entropy = entropy(y_probs[0], axis=1)
@@ -195,9 +195,9 @@ def qbc_to_co_us_scaled(y_preds, y_probs, num_classes):
     if disagreed_y.sum() != 0:
         model_0_entropy[~disagreed_y] = epsilon*model_0_entropy[~disagreed_y]
     return model_0_entropy
-def qbc_to_us_scaled(y_preds, y_probs, num_classes):
-    epsilon=1e-12
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_us_scaled(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_1_entropy = entropy(y_probs[1], axis=1)
@@ -205,9 +205,9 @@ def qbc_to_us_scaled(y_preds, y_probs, num_classes):
     if disagreed_y.sum() != 0:
         model_1_entropy[~disagreed_y] = epsilon*model_1_entropy[~disagreed_y]
     return model_1_entropy
-def qbc_to_max_us_scaled(y_preds, y_probs, num_classes):
-    epsilon=1e-12
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_max_us_scaled(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_1_entropy = entropy(y_probs[1], axis=1)
@@ -217,9 +217,9 @@ def qbc_to_max_us_scaled(y_preds, y_probs, num_classes):
     if disagreed_y.sum() != 0:
         avg_ss  [~disagreed_y] = epsilon*avg_ss  [~disagreed_y]
     return avg_ss   
-def qbc_to_avg_us_scaled(y_preds, y_probs, num_classes):
-    epsilon=1e-12
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_avg_us_scaled(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_1_entropy = entropy(y_probs[1], axis=1)
@@ -229,9 +229,9 @@ def qbc_to_avg_us_scaled(y_preds, y_probs, num_classes):
     if disagreed_y.sum() != 0:
         avg_ss  [~disagreed_y] = epsilon*avg_ss  [~disagreed_y]
     return avg_ss   
-def qbc_to_co_us(y_preds, y_probs, num_classes):
-    epsilon=1e-12
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_co_us(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_0_entropy = entropy(y_probs[0], axis=1)
@@ -239,9 +239,9 @@ def qbc_to_co_us(y_preds, y_probs, num_classes):
     if disagreed_y.sum() != 0:
         model_0_entropy[~disagreed_y] = epsilon
     return model_0_entropy
-def qbc_to_us(y_preds, y_probs, num_classes):
-    epsilon=1e-12
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_us(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_1_entropy = entropy(y_probs[1], axis=1)
@@ -249,9 +249,9 @@ def qbc_to_us(y_preds, y_probs, num_classes):
     if disagreed_y.sum() != 0:
         model_1_entropy[~disagreed_y] = epsilon
     return model_1_entropy
-def qbc_to_max_us(y_preds, y_probs, num_classes):
-    epsilon=1e-12
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_max_us(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_1_entropy = entropy(y_probs[1], axis=1)
@@ -261,9 +261,9 @@ def qbc_to_max_us(y_preds, y_probs, num_classes):
     if disagreed_y.sum() != 0:
         avg_ss  [~disagreed_y] = epsilon
     return avg_ss   
-def qbc_to_avg_us(y_preds, y_probs, num_classes):
-    epsilon=1e-12
-    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, num_classes)
+def qbc_to_avg_us(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_1_entropy = entropy(y_probs[1], axis=1)
@@ -274,7 +274,7 @@ def qbc_to_avg_us(y_preds, y_probs, num_classes):
         avg_ss  [~disagreed_y] = epsilon
     return avg_ss   
 
-def bi_entropy_avg_entropy_scaled(y_preds, y_probs, num_classes):
+def bi_entropy_avg_entropy_scaled(y_preds, y_probs, disagreement_num_classes, **kwargs):
     #kl_pq = kl_divergence(y_probs[0], y_probs[1])
     #kl_qp = kl_divergence(y_probs[1], y_probs[0])
     pq_entropy = entropy(y_probs[0], y_probs[1], axis=1)
@@ -282,16 +282,16 @@ def bi_entropy_avg_entropy_scaled(y_preds, y_probs, num_classes):
     p_entropy = entropy(y_probs[0], axis=1)
     q_entropy = entropy(y_probs[1], axis=1)
     return (pq_entropy+qp_entropy)/2 + (p_entropy+q_entropy)/2
-def jensenshannon_metric(y_preds, y_probs, num_classes):
+def jensenshannon_metric(y_preds, y_probs, disagreement_num_classes, **kwargs):
     return jensenshannon(y_probs[0], y_probs[1], axis=1)
-def bi_entropy(y_preds, y_probs, num_classes):
+def bi_entropy(y_preds, y_probs, disagreement_num_classes, **kwargs):
     kl_pq = entropy(y_probs[0], y_probs[1], axis=1)
     kl_qp = entropy(y_probs[1], y_probs[0], axis=1)
     return kl_pq+kl_qp
-def alfnet_disagreement(y_preds, y_probs, num_classes):
+def alfnet_disagreement(y_preds, y_probs, disagreement_num_classes, **kwargs):
     num_nodes = y_preds[0].shape[0]
     #pred_matrix = np.stack(y_preds, axis=1)
-    pred_counts = np.zeros((num_nodes, num_classes))
+    pred_counts = np.zeros((num_nodes, disagreement_num_classes))
     for y_pred in y_preds:
         for u in range(num_nodes):
             pred_counts[u, int(y_pred[u])]+=1
@@ -1471,7 +1471,7 @@ class AlfNetHeirarchical:
                     remaining_samples-= num_candidates_of_rank
                 else:
                     # calculate disagreement of these samples alone
-                    disagreement_scores_Irank_id = disgreement_function ( [select_idx(a,candidate_id_of_this_rank_Irank_id) for a in y_preds_Icand_id], [select_idx(a,candidate_id_of_this_rank_Irank_id) for a in y_probs_Icand_id], kwargs['num_classes'])
+                    disagreement_scores_Irank_id = disgreement_function ( [select_idx(a,candidate_id_of_this_rank_Irank_id) for a in y_preds_Icand_id], [select_idx(a,candidate_id_of_this_rank_Irank_id) for a in y_probs_Icand_id], kwargs['num_classes'], **kwargs)
                     disagreement_probs_Irank_id = disagreement_scores_Irank_id/disagreement_scores_Irank_id.sum()
                     assert((disagreement_probs_Irank_id<0).sum() == 0)
                     # candidate_train_id_list_Icand_id is an array containing the locations of candidate_train_id_list_Icand_id in the X matrix
@@ -1582,7 +1582,7 @@ class AlfNet:
             y_probs_Icand_id.append(y_co_cand_prob_Icand_id)
             # Come up with a disagreement score for each node
             disgreement_function = disagreement_functions[kwargs['disagreement_function']]
-            disagreement_scores_Icand_id = disgreement_function (y_preds_Icand_id,y_probs_Icand_id, kwargs['num_classes'])
+            disagreement_scores_Icand_id = disgreement_function (y_preds_Icand_id,y_probs_Icand_id, kwargs['num_classes'], **kwargs)
             ## LATER
             if sample_clusters:
                 # Calculate the disagreement score per cluster
