@@ -1437,8 +1437,6 @@ class AlfNetHeirarchical:
         def check_key(key):
             return key in kwargs.keys() and kwargs[key]
         sample_clusters = check_key('sample_clusters')
-        if sample_clusters:
-            raise ValueError("Sampling clusters not supported with AlfNetHeirarchical")
         use_majority_voting = check_key('use_majority_voting')
         if not self.done_first_iteration:
             self.done_first_iteration = True 
@@ -1516,20 +1514,84 @@ class AlfNetHeirarchical:
                 else:
                     # calculate disagreement of these samples alone
                     disagreement_scores_Irank_id = disgreement_function ( [select_idx(a,candidate_id_of_this_rank_Irank_id) for a in y_preds_Icand_id], [select_idx(a,candidate_id_of_this_rank_Irank_id) for a in y_probs_Icand_id], kwargs['num_classes'], **kwargs)
-                    disagreement_probs_Irank_id = disagreement_scores_Irank_id/disagreement_scores_Irank_id.sum() if disagreement_scores_Irank_id.sum()>0 else np.full(disagreement_scores_Irank_id.shape, 1/disagreement_scores_Irank_id.shape[0])
-                    assert((disagreement_probs_Irank_id<0).sum() == 0)
-                    # candidate_train_id_list_Icand_id is an array containing the locations of candidate_train_id_list_Icand_id in the X matrix
-                    # candidate_idx is the index of the selected candidate_train_id_list_Icand_id in the candidate array
-                    non_zero_probs_rank_ids = np.argwhere(disagreement_probs_Irank_id > 0)
-                    zero_probs_rank_ids = np.argwhere(disagreement_probs_Irank_id == 0)
-                    if non_zero_probs_rank_ids.shape[0] < remaining_samples:
-                        rank_ids = np.concatenate([non_zero_probs_rank_ids.flatten(),
-                            self.random_state.choice(zero_probs_rank_ids.flatten(), size=min(remaining_samples-non_zero_probs_rank_ids.shape[0], zero_probs_rank_ids.shape[0]), replace=False)]).tolist()
-                        new_candidate_ids = candidate_id_of_this_rank_Irank_id[rank_ids]
+                    if sample_clusters:
+                        sorted_disagreement_scores_rank_ids = np.argsort(disagreement_scores_Irank_id)
+                        cluster_id_for_rank_Irank_id = node_clusters_Icand_id[candidate_id_of_this_rank_Irank_id]
+                        clusters_in_rank = set(np.unique(cluster_id_for_rank_Irank_id).tolist())
+                        rank_ids_per_cluster = {cluster: np.argwhere(cluster_id_for_rank_Irank_id == cluster).flatten() for cluster in clusters_in_rank}
+                        cluster_sum_disagreemenet = {cluster: disagreement_scores_Irank_id[rank_ids_per_cluster[cluster]].sum() for cluster in clusters_in_rank}
+                        cluster_num_revealed = {cluster: sum(majority_label[cluster]) for cluster in clusters_in_rank}
+                        disagreemenet_scores_scaled_per_cluster = [(cluster_sum_disagreemenet[cluster]/max(cluster_num_revealed[cluster],1), cluster) for cluster in clusters_in_rank]
+                        candidate_id_per_cluster_sorted_by_disagreement = {}
+                        for cluster in clusters_in_rank:
+                            
+                            # Get indices for this cluster
+                            cluster_rank_ids_Icluster_id = rank_ids_per_cluster[cluster]
+                            
+                            # Get the disagreement scores for this cluster
+                            cluster_scores_Icluster_id = disagreement_scores_Irank_id[cluster_rank_ids_Icluster_id]
+                            
+                            # Get the sort order (descending)
+                            sorted_cluster_ids = np.argsort(cluster_scores_Icluster_id)[::-1]
+                            
+                            # Apply sort order to the cluster's rank indices
+                            sorted_cluster_rank_ids = cluster_rank_ids_Icluster_id[sorted_cluster_ids ]
+                            
+                            # Map to candidate IDs
+                            candidate_id_per_cluster_sorted_by_disagreement[cluster] = candidate_id_of_this_rank_Irank_id[sorted_cluster_rank_ids]
+                        top_clusters = None
+                        if sum([s for s, _ in disagreemenet_scores_scaled_per_cluster]) == 0:
+                            self.random_state.shuffle(disagreemenet_scores_scaled_per_cluster)
+                            top_clusters = disagreemenet_scores_scaled_per_cluster
+                        else:
+                            # sort the list of [(scaled disagreement for cluster, cluster)] based on scored
+                            top_clusters = sorted(disagreemenet_scores_scaled_per_cluster, key=lambda p: p[0], reverse=True)
+                            # select the top batch_size clusters in terms of scores up 
+                        selected_top_clusters = top_clusters[:remaining_samples]
+
+                            ## design decision: when there are less clusters than batch size, first, I oversample the top clusters based on their scaled scores. If that isn't enough, I sample one additional sample from each cluster after the top one
+                            # find the portion of each top cluster from the batch (will be used if there are less clusters than batch size)
+                        choices_per_cluster = {}
+                        # Default case: there are more populated clusters than the batch size -- take the top disagreement from each cluster 
+                        if remaining_samples <= len(clusters_in_rank):
+                            choices_per_cluster = {cl: 1 for _, cl in selected_top_clusters}
+                        else:
+                            # there are less clusters than needed batch size. I NEED TO DOUBLE DIP AND CANT ADD MORE CLUSTERS
+                            sum_top_clusters_disagreemenet_scores =sum([disagreemenet_score_scaled for disagreemenet_score_scaled, cluster in selected_top_clusters]) 
+                            # If none of the clusters have non-zero disgreemenet scores, start them all with 1 node and then increase until you get the desired batch
+                            if sum_top_clusters_disagreemenet_scores == 0:
+                                choices_per_cluster = {cl: 1 for _, cl in selected_top_clusters}
+                            else:
+                                # If there are clusters with non-zero disagreement scores, have those provide samples proportional to their scores
+                                for disagreemenet_scores_scaled, cluster in selected_top_clusters:
+                                    scaled_number_of_nodes = int(remaining_samples*disagreemenet_scores_scaled/sum_top_clusters_disagreemenet_scores)
+                                    choices_per_cluster[cluster] = min(scaled_number_of_nodes, (cluster_id_for_rank_Irank_id == cluster).sum())
+                            
+                            i = 0
+                            while sum(choices_per_cluster.values()) < remaining_samples:
+                                cluster = selected_top_clusters[i][1]
+                                max_available = len(candidate_id_per_cluster_sorted_by_disagreement[cluster])
+                                choices_per_cluster[cluster] = min(choices_per_cluster[cluster]+1, max_available)
+                                i = (i+1)%len(selected_top_clusters)
+                        for cluster, choices in choices_per_cluster.items():
+                            candidate_ids.extend(candidate_id_per_cluster_sorted_by_disagreement[cluster][:choices].tolist())
+                        remaining_samples-= sum(choices_per_cluster.values())
+                        #candidate_ids = np.concatenate(candidate_per_cluster)
                     else:
-                        new_candidate_ids = self.random_state.choice(candidate_id_of_this_rank_Irank_id, size=min(remaining_samples, candidate_id_of_this_rank_Irank_id.shape[0]), p = disagreement_probs_Irank_id, replace=False)
-                    remaining_samples -= new_candidate_ids.shape[0]
-                    candidate_ids.extend(new_candidate_ids.tolist())
+                        disagreement_probs_Irank_id = disagreement_scores_Irank_id/disagreement_scores_Irank_id.sum() if disagreement_scores_Irank_id.sum()>0 else np.full(disagreement_scores_Irank_id.shape, 1/disagreement_scores_Irank_id.shape[0])
+                        assert((disagreement_probs_Irank_id<0).sum() == 0)
+                        # candidate_train_id_list_Icand_id is an array containing the locations of candidate_train_id_list_Icand_id in the X matrix
+                        # candidate_idx is the index of the selected candidate_train_id_list_Icand_id in the candidate array
+                        non_zero_probs_rank_ids = np.argwhere(disagreement_probs_Irank_id > 0)
+                        zero_probs_rank_ids = np.argwhere(disagreement_probs_Irank_id == 0)
+                        if non_zero_probs_rank_ids.shape[0] < remaining_samples:
+                            rank_ids = np.concatenate([non_zero_probs_rank_ids.flatten(),
+                                self.random_state.choice(zero_probs_rank_ids.flatten(), size=min(remaining_samples-non_zero_probs_rank_ids.shape[0], zero_probs_rank_ids.shape[0]), replace=False)]).tolist()
+                            new_candidate_ids = candidate_id_of_this_rank_Irank_id[rank_ids]
+                        else:
+                            new_candidate_ids = self.random_state.choice(candidate_id_of_this_rank_Irank_id, size=min(remaining_samples, candidate_id_of_this_rank_Irank_id.shape[0]), p = disagreement_probs_Irank_id, replace=False)
+                        remaining_samples -= new_candidate_ids.shape[0]
+                        candidate_ids.extend(new_candidate_ids.tolist())
                 rank+=1
             query_train_id_Iquery_id = np.array(candidate_train_id_list_Icand_id)[candidate_ids]
 
