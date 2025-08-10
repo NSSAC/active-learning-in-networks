@@ -347,7 +347,7 @@ relationships[source_col_label] = relationships[source_col_label].map(node_id_to
 relationships[target_col_label] = relationships[target_col_label].map(node_id_to_num_id_map)
 
 ##### Cluster
-cluster_membership_Inum_id = active_learning_clustering(relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, data_df_Inum_id=data_df_Inum_id, num_communities=2, directed=True)
+cluster_membership_Inum_id = active_learning_clustering(relationships=relationships, source_col_label=source_col_label, target_col_label=target_col_label, data_df_Inum_id=data_df_Inum_id, directed=directed, **active_learning_clustering_kwargs )
 active_learning_sampling_strategy_kwargs['cluster_membership_Inum_id'] = cluster_membership_Inum_id
 #####
 
@@ -474,7 +474,7 @@ for sub_features in feature_sets:
             else:
                 co_clf.fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
             # Find interm labels
-            y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features,  **(active_learning_interm_function_kwargs | {'cycle_log':cycle_log}))
+            y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features,labels_df_Inum_id=labels_df_Inum_id,  **(active_learning_interm_function_kwargs | {'cycle_log':cycle_log}))
             # Aggregate data using interm labels
             data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0], **(active_learning_cc_aggregate_function_kwargs | {'cycle_log':cycle_log}))
             sub_features_cc = sub_features+agg_features_names
@@ -538,7 +538,7 @@ for sub_features in feature_sets:
         else:
             co_clf.fit(X_train_Itrain_id, y_train_revealed_Itrain_id)
         # Find interm labels
-        y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features, **active_learning_interm_function_kwargs)
+        y_interm_Inum_id =  active_learning_interm_function(data_df_Inum_id, co_clf, y_train_revealed_Itrain_id, X_train_num_id_Itrain_id, sub_features=sub_features,labels_df_Inum_id=labels_df_Inum_id, **active_learning_interm_function_kwargs)
         # Aggregate data using interm labels
         data_df_agg_I, agg_features_names = active_learning_cc_aggregate_function(relationships, source_col_label, target_col_label, directed=directed, data_df_I=data_df_Inum_id, y_interm_Inum_id=y_interm_Inum_id, num_classes = np.unique(labels_df_Inum_id).shape[0],**active_learning_cc_aggregate_function_kwargs)
         sub_features_cc = sub_features+agg_features_names

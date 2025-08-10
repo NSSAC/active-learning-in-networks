@@ -132,7 +132,7 @@ def get_disagreement_ranking(y_preds, y_probs, num_classes):
     num_models = len(y_preds)
     sum_preds = np.sum([pred.reshape(-1) for pred in y_preds], axis=0)
     disagreemenet_level = np.min([sum_preds, num_models-sum_preds], axis=0)
-    return disagreemenet_level/num_classes
+    return disagreemenet_level/num_models
 def qbc_to_co_us_scaledv2(y_preds, y_probs, disagreement_num_classes):
     disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
@@ -185,6 +185,51 @@ def qbc_to_avg_us_scaledv2(y_preds, y_probs, disagreement_num_classes):
         max_non_d = d.max()
         metric[disagreed_y] = metric[disagreed_y]+max_non_d
     return metric
+def qbc_to_co_us_cutoff(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
+    max_disagreement_ranking = max(disagreement_ranking)
+    disagreed_y = max_disagreement_ranking == disagreement_ranking
+    model_0_entropy = entropy(y_probs[0], axis=1)
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        model_0_entropy[~disagreed_y] = epsilon*model_0_entropy[~disagreed_y]
+        model_0_entropy[np.argsort(model_0_entropy)][:-batch_size]=0
+    return model_0_entropy
+def qbc_to_us_cutoff(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
+    max_disagreement_ranking = max(disagreement_ranking)
+    disagreed_y = max_disagreement_ranking == disagreement_ranking
+    model_1_entropy = entropy(y_probs[1], axis=1)
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        model_1_entropy[~disagreed_y] = epsilon*model_1_entropy[~disagreed_y]
+    return model_1_entropy
+def qbc_to_max_us_cutoff(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
+    max_disagreement_ranking = max(disagreement_ranking)
+    disagreed_y = max_disagreement_ranking == disagreement_ranking
+    model_1_entropy = entropy(y_probs[1], axis=1)
+    model_2_entropy = entropy(y_probs[0], axis=1)
+    avg_ss = np.max([model_1_entropy.reshape(-1),model_2_entropy.reshape(-1)], axis=0)
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        avg_ss  [~disagreed_y] = epsilon*avg_ss  [~disagreed_y]
+    return avg_ss   
+def qbc_to_avg_us_cutoff(y_preds, y_probs, disagreement_num_classes, **kwargs):
+    epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
+    disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
+    max_disagreement_ranking = max(disagreement_ranking)
+    disagreed_y = max_disagreement_ranking == disagreement_ranking
+    model_1_entropy = entropy(y_probs[1], axis=1)
+    model_2_entropy = entropy(y_probs[0], axis=1)
+    avg_ss = (model_1_entropy+model_2_entropy)/2
+    # If they don't disagree on any of them, ignore the disagreemenet function
+    if disagreed_y.sum() != 0:
+        avg_ss  [~disagreed_y] = epsilon*avg_ss  [~disagreed_y]
+    return avg_ss   
 def qbc_to_co_us_scaled(y_preds, y_probs, disagreement_num_classes, **kwargs):
     epsilon=1e-12 if 'epsilon' not in kwargs.keys() else kwargs['epsilon']
     disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
@@ -1368,7 +1413,7 @@ class AlfNetHeirarchical:
             self.random_state = np.random.RandomState(self.random_state)
         self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
         self.initialized = False
-        self.first_iteration = False
+        self.done_first_iteration = False
 
     def query(self, X, y, batch_size, candidate_train_id_list_Icand_id, **kwargs):
         if not self.initialized:
@@ -1377,16 +1422,16 @@ class AlfNetHeirarchical:
             self.num_id_to_train_id = {num_id: train_id for train_id, num_id in enumerate(kwargs['X_train_num_id_Itrain_id'])}
             self.num_id_in_train = set(self.num_id_to_train_id .keys())
             self.num_nodes = self.membership_Inum_id.shape[0]
-            self.num_clusters = len(set(self.membership_Inum_id))
-            self.membership_num_id_sets = {cluster: set() for cluster in range(self.num_clusters)} # These sets contains the number IDs of train and test ndes
+            self.clusters = set(self.membership_Inum_id)
+            self.membership_num_id_sets = {cluster: set() for cluster in self.clusters} # These sets contains the number IDs of train and test ndes
             for num_id, cluster in enumerate(self.membership_Inum_id):
                 self.membership_num_id_sets[cluster].add(num_id)
-            self.cluster_sizes = {cluster:len(self.membership_num_id_sets[cluster]) for cluster in range(self.num_clusters)}
+            self.cluster_sizes = {cluster:len(self.membership_num_id_sets[cluster]) for cluster in self.clusters}
             self.biggest_cluster = sorted([(c, size) for c, size in self.cluster_sizes.items()], key=lambda x: x[1], reverse=True)[0][0]
         if len(candidate_train_id_list_Icand_id) <= batch_size:
             return candidate_train_id_list_Icand_id
         candidate_train_id_set = set(candidate_train_id_list_Icand_id)
-        cluster_train_id_lists = {cluster: np.array([self.num_id_to_train_id[num_id] for num_id in self.membership_num_id_sets[cluster] if num_id in self.num_id_in_train and self.num_id_to_train_id[num_id] in candidate_train_id_set]) for cluster in range(self.num_clusters)}
+        cluster_train_id_lists = {cluster: np.array([self.num_id_to_train_id[num_id] for num_id in self.membership_num_id_sets[cluster] if num_id in self.num_id_in_train and self.num_id_to_train_id[num_id] in candidate_train_id_set]) for cluster in self.clusters}
         cluster_train_id_lists = {cluster: cluster_list for cluster, cluster_list in cluster_train_id_lists.items() if cluster_list.shape[0] > 0}
         populated_clusters = list(cluster_train_id_lists.keys())
         def check_key(key):
@@ -1395,8 +1440,8 @@ class AlfNetHeirarchical:
         if sample_clusters:
             raise ValueError("Sampling clusters not supported with AlfNetHeirarchical")
         use_majority_voting = check_key('use_majority_voting')
-        if not self.first_iteration:
-            self.first_iteration = True 
+        if not self.done_first_iteration:
+            self.done_first_iteration = True 
             query_train_id_Iquery_id = []
             # Pick clusters# stores, for each cluster, the number of training nodes in that cluster
             if batch_size>=len(populated_clusters):
@@ -1405,8 +1450,9 @@ class AlfNetHeirarchical:
                 if sum([v for v in pick_sizes.values()]) < batch_size:
                     c = 0
                     while sum([v for v in pick_sizes.values()]) < batch_size:
-                        if pick_sizes[c] < self.cluster_sizes[c]:
-                            pick_sizes[c]+=1
+                        selected_cluster = populated_clusters[c]
+                        if pick_sizes[selected_cluster] < cluster_train_id_lists[selected_cluster].shape[0]:
+                            pick_sizes[selected_cluster]+=1
                         c = (c+1)%len(populated_clusters)
 
             else:
@@ -1415,15 +1461,13 @@ class AlfNetHeirarchical:
                 query_train_id_Iquery_id.extend(self.random_state.choice(cluster_train_id_lists[cluster], size = num_choices, replace=False))
             query_train_id_Iquery_id = np.array(query_train_id_Iquery_id)
         else:
-            if len(candidate_train_id_list_Icand_id) <= batch_size:
-                return np.array(candidate_train_id_list_Icand_id)
             # For each cluster, find the class portions of that cluster based on the true labels
             y_preds_Icand_id = []
             y_probs_Icand_id = []
             if use_majority_voting or sample_clusters:
                 node_clusters_Itrain_id = self.membership_Inum_id[kwargs['X_train_num_id_Itrain_id']]
                 node_clusters_Icand_id = node_clusters_Itrain_id[candidate_train_id_list_Icand_id]
-                majority_label = {cluster : [0 for _ in range(kwargs['num_classes'])] for cluster in range(self.num_clusters)}
+                majority_label = {cluster : [0 for _ in range(kwargs['num_classes'])] for cluster in self.clusters}
                 y_revealed_train_id_Irev_id = np.argwhere(~np.isnan(y))
                 y_revealed_classes_Irev_id = y[y_revealed_train_id_Irev_id].flatten().astype(int)
                 y_revealed_num_id_Irev_id = np.array(kwargs['X_train_num_id_Itrain_id'])[y_revealed_train_id_Irev_id].flatten()
@@ -1463,7 +1507,7 @@ class AlfNetHeirarchical:
             disgreement_function = disagreement_functions[kwargs['disagreement_function']]
             rank = 0
             candidate_ids = []
-            while remaining_samples > 0:
+            while remaining_samples > 0 and rank < len(disagreement_rankings_counts):
                 rank_value, num_candidates_of_rank = disagreement_rankings_counts[rank] 
                 candidate_id_of_this_rank_Irank_id = np.argwhere(disagreement_rankings_Icand_id == rank_value).flatten()
                 if num_candidates_of_rank <= remaining_samples:
@@ -1472,7 +1516,7 @@ class AlfNetHeirarchical:
                 else:
                     # calculate disagreement of these samples alone
                     disagreement_scores_Irank_id = disgreement_function ( [select_idx(a,candidate_id_of_this_rank_Irank_id) for a in y_preds_Icand_id], [select_idx(a,candidate_id_of_this_rank_Irank_id) for a in y_probs_Icand_id], kwargs['num_classes'], **kwargs)
-                    disagreement_probs_Irank_id = disagreement_scores_Irank_id/disagreement_scores_Irank_id.sum()
+                    disagreement_probs_Irank_id = disagreement_scores_Irank_id/disagreement_scores_Irank_id.sum() if disagreement_scores_Irank_id.sum()>0 else np.full(disagreement_scores_Irank_id.shape, 1/disagreement_scores_Irank_id.shape[0])
                     assert((disagreement_probs_Irank_id<0).sum() == 0)
                     # candidate_train_id_list_Icand_id is an array containing the locations of candidate_train_id_list_Icand_id in the X matrix
                     # candidate_idx is the index of the selected candidate_train_id_list_Icand_id in the candidate array
@@ -1499,7 +1543,7 @@ class AlfNet:
             self.random_state = np.random.RandomState(self.random_state)
         self.us = UncertaintySampling(method='entropy', random_state=self.random_state)
         self.initialized = False
-        self.first_iteration = False
+        self.done_first_iteration = False
 
     def query(self, X, y, batch_size, candidate_train_id_list_Icand_id, **kwargs):
         if not self.initialized:
@@ -1508,24 +1552,24 @@ class AlfNet:
             self.num_id_to_train_id = {num_id: train_id for train_id, num_id in enumerate(kwargs['X_train_num_id_Itrain_id'])}
             self.num_id_in_train = set(self.num_id_to_train_id .keys())
             self.num_nodes = self.membership_Inum_id.shape[0]
-            self.num_clusters = len(set(self.membership_Inum_id))
-            self.membership_num_id_sets = {cluster: set() for cluster in range(self.num_clusters)} # These sets contains the number IDs of train and test ndes
+            self.clusters = set(self.membership_Inum_id)
+            self.membership_num_id_sets = {cluster: set() for cluster in self.clusters} # These sets contains the number IDs of train and test ndes
             for num_id, cluster in enumerate(self.membership_Inum_id):
                 self.membership_num_id_sets[cluster].add(num_id)
-            self.cluster_sizes = {cluster:len(self.membership_num_id_sets[cluster]) for cluster in range(self.num_clusters)}
+            self.cluster_sizes = {cluster:len(self.membership_num_id_sets[cluster]) for cluster in self.clusters}
             self.biggest_cluster = sorted([(c, size) for c, size in self.cluster_sizes.items()], key=lambda x: x[1], reverse=True)[0][0]
         if len(candidate_train_id_list_Icand_id) <= batch_size:
             return candidate_train_id_list_Icand_id
         candidate_train_id_set = set(candidate_train_id_list_Icand_id)
-        cluster_train_id_lists = {cluster: np.array([self.num_id_to_train_id[num_id] for num_id in self.membership_num_id_sets[cluster] if num_id in self.num_id_in_train and self.num_id_to_train_id[num_id] in candidate_train_id_set]) for cluster in range(self.num_clusters)}
+        cluster_train_id_lists = {cluster: np.array([self.num_id_to_train_id[num_id] for num_id in self.membership_num_id_sets[cluster] if num_id in self.num_id_in_train and self.num_id_to_train_id[num_id] in candidate_train_id_set]) for cluster in self.clusters}
         cluster_train_id_lists = {cluster: cluster_list for cluster, cluster_list in cluster_train_id_lists.items() if cluster_list.shape[0] > 0}
         populated_clusters = list(cluster_train_id_lists.keys())
         def check_key(key):
             return key in kwargs.keys() and kwargs[key]
         sample_clusters = check_key('sample_clusters')
         use_majority_voting = check_key('use_majority_voting')
-        if not self.first_iteration:
-            self.first_iteration = True 
+        if not self.done_first_iteration:
+            self.done_first_iteration = True 
             query_train_id_Iquery_id = []
             # Pick clusters# stores, for each cluster, the number of training nodes in that cluster
             if batch_size>=len(populated_clusters):
@@ -1533,9 +1577,11 @@ class AlfNet:
                 pick_sizes = {c: int(batch_size*(cluster_train_id_lists[c].shape[0]/sum([cluster_train_id_lists[cluster].shape[0] for cluster in populated_clusters]))) for c in populated_clusters}
                 if sum([v for v in pick_sizes.values()]) < batch_size:
                     c = 0
+                    cluster_list = list(self.clusters)
                     while sum([v for v in pick_sizes.values()]) < batch_size:
-                        if pick_sizes[c] < self.cluster_sizes[c]:
-                            pick_sizes[c]+=1
+                        selected_cluster = populated_clusters[c]
+                        if pick_sizes[selected_cluster] < cluster_train_id_lists[selected_cluster].shape[0]:
+                            pick_sizes[selected_cluster]+=1
                         c = (c+1)%len(populated_clusters)
 
             else:
@@ -1550,7 +1596,7 @@ class AlfNet:
             if use_majority_voting or sample_clusters:
                 node_clusters_Itrain_id = self.membership_Inum_id[kwargs['X_train_num_id_Itrain_id']]
                 node_clusters_Icand_id = node_clusters_Itrain_id[candidate_train_id_list_Icand_id]
-                majority_label = {cluster : [0 for _ in range(kwargs['num_classes'])] for cluster in range(self.num_clusters)}
+                majority_label = {cluster : [0 for _ in range(kwargs['num_classes'])] for cluster in self.clusters}
                 y_revealed_train_id_Irev_id = np.argwhere(~np.isnan(y))
                 y_revealed_classes_Irev_id = y[y_revealed_train_id_Irev_id].flatten().astype(int)
                 y_revealed_num_id_Irev_id = np.array(kwargs['X_train_num_id_Itrain_id'])[y_revealed_train_id_Irev_id].flatten()
@@ -1576,6 +1622,13 @@ class AlfNet:
             y_cc_cand_pred_Icand_id = cc_clf.predict(X_cc_cand_Icand_id) 
             y_co_cand_prob_Icand_id = co_clf.predict_proba(X_co_cand_Icand_id) 
             y_cc_cand_prob_Icand_id = cc_clf.predict_proba(X_cc_cand_Icand_id) 
+            if 'print_co_cc_prob' in kwargs.keys():
+                path=kwargs['print_co_cc_prob']
+                num = len(os.listdir(path) )
+                ndf = pd.DataFrame(np.hstack([y_cc_cand_prob_Icand_id, y_co_cand_prob_Icand_id]), columns=['cc'+str(i) for i in range(y_cc_cand_prob_Icand_id.shape[1])]+['co'+str(i) for i in range(y_co_cand_prob_Icand_id.shape[1])], index =np.array(kwargs['X_train_num_id_Itrain_id'])[candidate_train_id_list_Icand_id])
+                ndf.index.name='num_id'
+                new_file_path = os.path.join(path, str(num)+'.pt')
+                ndf.to_pickle(new_file_path)
             y_preds_Icand_id.append(y_cc_cand_pred_Icand_id)
             y_probs_Icand_id.append(y_cc_cand_prob_Icand_id)
             y_preds_Icand_id.append(y_co_cand_pred_Icand_id)
@@ -1599,6 +1652,15 @@ class AlfNet:
                 cluster_num_revealed = {cluster: sum(majority_label[cluster]) for cluster in populated_clusters}
                     # [((total disagreement in cluster)/(number of annotated nodes in that cluster) , cluster)]
                 disagreemenet_scores_scaled_per_cluster = [(disagreemenet_scores_summed_per_cluster[cluster]/max(1,cluster_num_revealed [cluster]), cluster) for cluster in populated_clusters]
+                if 'print_cluster_disag_count' in kwargs.keys():
+                    top_disagreement_score = disagreement_scores_Icand_id.max()
+                    num_top_per_cluster = {cluster: [(scores == top_disagreement_score).sum(), disagreemenet_scores_scaled_per_cluster[cluster], scores.shape[0]] for cluster, scores in disagreement_scores_per_cluster.items()}
+                    ndf = pd.DataFrame.from_dict(num_top_per_cluster, orient='index', columns=['num_top', 'cluster_score', 'cluster_size'])
+                    path=kwargs['print_cluster_disag_count' ]
+                    num = len(os.listdir(path) )
+                    new_file_path = os.path.join(path, str(num)+'.pt')
+                    ndf.to_pickle(new_file_path)
+
                 top_clusters = None
                 if sum([s for s, _ in disagreemenet_scores_scaled_per_cluster]) == 0:
                     self.random_state.shuffle(disagreemenet_scores_scaled_per_cluster)
@@ -1617,21 +1679,21 @@ class AlfNet:
                     choices_per_cluster = {cl: 1 for _, cl in selected_top_clusters}
                 else:
                     # there are less clusters than needed batch size. I NEED TO DOUBLE DIP AND CANT ADD MORE CLUSTERS
-                    sum_top_clusters_disagreemenet_scores =sum([disagreemenet_scores_scaled_per_cluster[cluster][0] for _, cluster in selected_top_clusters]) 
+                    sum_top_clusters_disagreemenet_scores =sum([disagreemenet_score_scaled for disagreemenet_score_scaled, cluster in selected_top_clusters]) 
                     # If none of the clusters have non-zero disgreemenet scores, start them all with 1 node and then increase until you get the desired batch
                     if sum_top_clusters_disagreemenet_scores == 0:
                         choices_per_cluster = {cl: 1 for _, cl in selected_top_clusters}
                     else:
                         # If there are clusters with non-zero disagreement scores, have those provide samples proportional to their scores
-                        for _, cluster in selected_top_clusters:
-                            scaled_number_of_nodes = int(batch_size*disagreemenet_scores_scaled_per_cluster[cluster][0]/sum_top_clusters_disagreemenet_scores)
+                        for disagreemenet_scores_scaled, cluster in selected_top_clusters:
+                            scaled_number_of_nodes = int(batch_size*disagreemenet_scores_scaled/sum_top_clusters_disagreemenet_scores)
                             choices_per_cluster[cluster] = min(scaled_number_of_nodes, cluster_train_id_lists[cluster].shape[0])
                     
                     i = 0
                     while sum(choices_per_cluster.values()) < batch_size:
                         cluster = selected_top_clusters[i][1]
                         choices_per_cluster[cluster] = min(choices_per_cluster[cluster]+1, cluster_train_id_lists[cluster].shape[0])
-                        i = (i+1)%len(populated_clusters)
+                        i = (i+1)%len(selected_top_clusters)
                 candidate_ids = pd.concat([disagreement_scores_per_cluster[cluster]['cand_id'].iloc[:choices] for cluster, choices in choices_per_cluster.items()]).to_numpy()
                 #candidate_ids = np.concatenate(candidate_per_cluster)
             else:
@@ -1658,26 +1720,35 @@ class AlfNet:
 import leidenalg
 
 
+import igraph as ig
+import leidenalg
+import numpy as np
+from typing import Dict, List, Optional, Tuple
+
 class RecursiveModularityClustering:
     """
     Implements recursive clustering based on modularity optimization
     using the Leiden algorithm, following the approach described in the paper.
     
     This implementation correctly calculates modularity changes with respect
-    to the original graph, not just subgraphs.
+    to the original graph and handles small clusters by merging them with
+    their most connected neighbors.
     """
     
-    def __init__(self, min_cluster_size: int = 200):
+    def __init__(self, min_cluster_size: int = 200, verbose: bool = True):
         """
         Initialize the clustering algorithm.
         
         Args:
             min_cluster_size: Minimum cluster size (θ in the paper)
+            verbose: Whether to print progress information
         """
         self.min_cluster_size = min_cluster_size
         self.original_graph = None
         self.current_partition = None
         self.final_clusters = []
+        self.verbose = verbose
+        self.iteration = 0
         
     def fit(self, graph: ig.Graph) -> Dict[int, int]:
         """
@@ -1692,20 +1763,38 @@ class RecursiveModularityClustering:
         self.original_graph = graph
         n_nodes = graph.vcount()
         
+        if self.verbose:
+            print(f"\n{'='*60}")
+            print(f"Starting Recursive Modularity Clustering")
+            print(f"Graph: {n_nodes:,} nodes, {graph.ecount():,} edges")
+            print(f"Minimum cluster size: {self.min_cluster_size}")
+            print(f"{'='*60}\n")
+        
         # Initialize with all nodes in one cluster
         self.current_partition = {0: list(range(n_nodes))}
         
         # Start recursive clustering
         clusters_to_process = [0]
         next_cluster_id = 1
+        self.iteration = 0
         
         while clusters_to_process:
             cluster_id = clusters_to_process.pop(0)
             cluster_nodes = self.current_partition[cluster_id]
+            self.iteration += 1
             
-            # Skip if cluster is too small
-            if len(cluster_nodes) <= self.min_cluster_size:
+            # Skip if cluster is already at minimum size
+            # Changed from <= to < to allow splitting of minimum-sized clusters
+            if len(cluster_nodes) < self.min_cluster_size * 2:
+                # Can't split into two clusters of at least min_size/2 each
+                if self.verbose and self.iteration <= 20:  # Limit early skips reporting
+                    print(f"  → Skipping cluster {cluster_id} (size {len(cluster_nodes)} < {self.min_cluster_size * 2})")
                 continue
+            
+            if self.verbose:
+                print(f"\nIteration {self.iteration}: Processing cluster {cluster_id} (size: {len(cluster_nodes):,})")
+                print(f"  Queue: {len(clusters_to_process)} clusters remaining")
+                print(f"  Current total: {len(self.current_partition)} clusters")
             
             # Try to split this cluster
             split_result = self._try_split_cluster(cluster_id, next_cluster_id)
@@ -1715,6 +1804,25 @@ class RecursiveModularityClustering:
                 new_cluster_ids = split_result
                 clusters_to_process.extend(new_cluster_ids)
                 next_cluster_id = max(new_cluster_ids) + 1
+                
+                if self.verbose:
+                    new_sizes = [len(self.current_partition[cid]) for cid in new_cluster_ids]
+                    print(f"  ✓ Split successful: {len(new_cluster_ids)} new clusters")
+                    print(f"    New cluster sizes: {new_sizes}")
+            else:
+                if self.verbose:
+                    print(f"  ✗ Split not beneficial (no modularity improvement)")
+        
+        # Final summary
+        if self.verbose:
+            print(f"\n{'='*60}")
+            print(f"Clustering Complete!")
+            stats = self.get_cluster_statistics()
+            print(f"Final clusters: {stats['n_clusters']}")
+            print(f"Cluster sizes: min={stats['min_size']}, max={stats['max_size']}, "
+                  f"mean={stats['mean_size']:.1f}, median={stats['median_size']:.1f}")
+            print(f"Total iterations: {self.iteration}")
+            print(f"{'='*60}\n")
         
         # Create final mapping
         final_mapping = {}
@@ -1727,6 +1835,7 @@ class RecursiveModularityClustering:
     def _try_split_cluster(self, cluster_id: int, next_id: int) -> Optional[List[int]]:
         """
         Try to split a cluster if it improves overall modularity.
+        Handles small clusters by merging them with their most connected neighbors.
         
         Args:
             cluster_id: ID of cluster to split
@@ -1743,18 +1852,39 @@ class RecursiveModularityClustering:
         # Create subgraph and find partition
         subgraph = self.original_graph.subgraph(cluster_nodes)
         
-        try:
-            # Find partition of the subgraph
-            sub_partition = leidenalg.find_partition(
-                subgraph, 
-                leidenalg.ModularityVertexPartition
-            )
-            
-            # If only one community found, no split possible
-            if len(sub_partition) <= 1:
-                return None
-                
-        except:
+        # Find partition of the subgraph
+        sub_partition = leidenalg.find_partition(
+            subgraph, 
+            leidenalg.ModularityVertexPartition
+        )
+        
+        # If only one community found, no split possible
+        if len(sub_partition) <= 1:
+            return None
+        
+        # Map communities back to original node indices
+        communities = []
+        for i in range(len(sub_partition)):
+            community_nodes = [cluster_nodes[j] for j in sub_partition[i]]
+            communities.append(community_nodes)
+        
+        # Check for small clusters before merging
+        initial_sizes = [len(c) for c in communities]
+        small_count = sum(1 for s in initial_sizes if s < self.min_cluster_size)
+        
+        if self.verbose and small_count > 0:
+            print(f"    Found {small_count} small clusters in initial split: {initial_sizes}")
+        
+        # Handle small clusters by merging them
+        communities = self._merge_small_clusters(communities)
+        
+        # Report merging results
+        if self.verbose and small_count > 0:
+            final_sizes = [len(c) for c in communities]
+            print(f"    After merging: {len(communities)} clusters with sizes: {final_sizes}")
+        
+        # If after merging we're back to a single cluster, no split
+        if len(communities) <= 1:
             return None
         
         # Create new partition with the split
@@ -1763,23 +1893,19 @@ class RecursiveModularityClustering:
         
         # Add new subclusters
         new_cluster_ids = []
-        communities = [list(sub_partition[i]) for i in range(len(sub_partition))]
-        
-        # Check if all resulting clusters would be large enough
-        for community in communities:
-            if len(community) < self.min_cluster_size:
-                return None
-        
-        # Create the new partition
         for i, community in enumerate(communities):
             new_id = next_id + i
-            # Map back to original node indices
-            original_indices = [cluster_nodes[j] for j in community]
-            new_partition[new_id] = original_indices
+            new_partition[new_id] = community
             new_cluster_ids.append(new_id)
         
         # Calculate new modularity
         new_modularity = self._calculate_partition_modularity(new_partition)
+        
+        # Report modularity change
+        if self.verbose:
+            modularity_change = new_modularity - current_modularity
+            print(f"    Modularity: {current_modularity:.6f} → {new_modularity:.6f} "
+                  f"(Δ = {modularity_change:+.6f})")
         
         # Only split if modularity improves
         if new_modularity > current_modularity:
@@ -1787,6 +1913,133 @@ class RecursiveModularityClustering:
             return new_cluster_ids
         else:
             return None
+    
+    def _merge_small_clusters(self, communities: List[List[int]]) -> List[List[int]]:
+        """
+        Merge clusters smaller than min_cluster_size with their most connected neighbors.
+        
+        Args:
+            communities: List of node lists representing communities
+            
+        Returns:
+            List of communities after merging small ones
+        """
+        # Identify small and large clusters
+        small_clusters = []
+        large_clusters = []
+        
+        for i, community in enumerate(communities):
+            if len(community) < self.min_cluster_size:
+                small_clusters.append(i)
+            else:
+                large_clusters.append(i)
+        
+        # If no small clusters, return as is
+        if not small_clusters:
+            return communities
+        
+        # If all clusters are small, merge them all into one
+        # (this prevents infinite loops and handles edge cases)
+        if not large_clusters:
+            merged = []
+            for community in communities:
+                merged.extend(community)
+            if self.verbose:
+                print(f"      All {len(communities)} clusters are small - merging into one")
+            return [merged]
+        
+        # Calculate inter-cluster edge weights
+        cluster_connections = self._calculate_cluster_connections(communities)
+        
+        # Create a mapping for merging
+        merge_mapping = {}
+        merge_details = []  # For verbose output
+        
+        for small_idx in small_clusters:
+            # Find the large cluster with the strongest connection
+            best_large = None
+            best_weight = -1
+            
+            for large_idx in large_clusters:
+                # Get connection weight between small and large cluster
+                weight = cluster_connections.get((min(small_idx, large_idx), 
+                                                 max(small_idx, large_idx)), 0)
+                if weight > best_weight:
+                    best_weight = weight
+                    best_large = large_idx
+            
+            # If no connections found, merge with the largest cluster
+            if best_large is None or best_weight == 0:
+                best_large = max(large_clusters, key=lambda idx: len(communities[idx]))
+                merge_details.append(f"cluster {small_idx} (size {len(communities[small_idx])}) → "
+                                   f"cluster {best_large} (no connections, largest)")
+            else:
+                merge_details.append(f"cluster {small_idx} (size {len(communities[small_idx])}) → "
+                                   f"cluster {best_large} ({best_weight:.0f} edges)")
+            
+            merge_mapping[small_idx] = best_large
+        
+        # Report merging details if verbose
+        if self.verbose and merge_details:
+            print(f"      Merging {len(small_clusters)} small clusters:")
+            for detail in merge_details[:3]:  # Show first 3 merges
+                print(f"        - {detail}")
+            if len(merge_details) > 3:
+                print(f"        ... and {len(merge_details) - 3} more")
+        
+        # Perform the merging
+        merged_communities = {}
+        
+        # Start with large clusters
+        for large_idx in large_clusters:
+            merged_communities[large_idx] = communities[large_idx].copy()
+        
+        # Add small clusters to their designated large clusters
+        for small_idx, large_idx in merge_mapping.items():
+            merged_communities[large_idx].extend(communities[small_idx])
+        
+        # Return as list
+        return list(merged_communities.values())
+    
+    def _calculate_cluster_connections(self, communities: List[List[int]]) -> Dict[Tuple[int, int], float]:
+        """
+        Calculate the total edge weight between each pair of clusters.
+        
+        Args:
+            communities: List of node lists representing communities
+            
+        Returns:
+            Dictionary mapping (cluster_i, cluster_j) tuples to edge weights
+            where i < j
+        """
+        connections = {}
+        
+        # Create a node-to-cluster mapping
+        node_to_cluster = {}
+        for cluster_idx, community in enumerate(communities):
+            for node in community:
+                node_to_cluster[node] = cluster_idx
+        
+        # Iterate through all edges in the original graph
+        for edge in self.original_graph.es:
+            source, target = edge.source, edge.target
+            
+            # Check if both nodes are in our communities
+            if source in node_to_cluster and target in node_to_cluster:
+                source_cluster = node_to_cluster[source]
+                target_cluster = node_to_cluster[target]
+                
+                # Only count inter-cluster edges
+                if source_cluster != target_cluster:
+                    # Use canonical ordering (smaller index first)
+                    key = (min(source_cluster, target_cluster), 
+                          max(source_cluster, target_cluster))
+                    
+                    # Add edge weight (1 if unweighted)
+                    weight = edge['weight'] if 'weight' in edge.attributes() else 1.0
+                    connections[key] = connections.get(key, 0) + weight
+        
+        return connections
     
     def _calculate_partition_modularity(self, partition: Optional[Dict[int, List[int]]] = None) -> float:
         """
@@ -1829,14 +2082,16 @@ class RecursiveModularityClustering:
             'median_size': np.median(sizes),
             'min_size': np.min(sizes),
             'max_size': np.max(sizes),
-            'std_size': np.std(sizes)
+            'std_size': np.std(sizes),
+            'total_nodes': sum(sizes)
         }
 
 
 def cluster_leiden_paper(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
     num_communities = kwargs['num_communities']
     g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]], directed=False, use_vids=True)
-    partitioner = RecursiveModularityClustering()
+    min_cluster_size = 2000 if 'min_cluster_size' not in kwargs else kwargs['min_cluster_size']
+    partitioner = RecursiveModularityClustering(min_cluster_size=min_cluster_size)
     part_dict = partitioner.fit(g)
     assert(len(part_dict) == g.vcount())
     part = [part_dict[i] for i in range(len(part_dict))]
@@ -1868,10 +2123,17 @@ def cluster_igraph(relationships, data_df_Inum_id, source_col_label, target_col_
     g = ig.Graph.DataFrame(relationships[[source_col_label, target_col_label]])
     num_communities = kwargs['num_communities']
     part = leidenalg.find_partition(g, leidenalg.ModularityVertexPartition)
+    print(np.unique(part.membership).shape[0], 'clusters')
     return part.membership
 def single_cluster(relationships, data_df_Inum_id, source_col_label, target_col_label, directed, **kwargs):
     return [0]*data_df_Inum_id.shape[0]
 
+def interm_mock(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itrain_id, sub_features, **kwargs):
+    y_true_Inum_id = kwargs['labels_df_Inum_id']
+    # make these predictions a probabilistic function of the true labels
+    error_prob = kwargs['mock_error_prob']
+    error_indicator = (np.random.uniform(size=y_true_Inum_id.shape[0]) < error_prob).astype(int)
+    return np.square(y_true_Inum_id-error_indicator)
 def interm_label(data_df_Inum_id, co_clf, y_revealed_Itrain_id, X_train_idx_Itrain_id, sub_features, **kwargs):
     # all nodes (train and test) get a missing label initially
     y_interm_Inum_id = np.array([MISSING_LABEL for i in range(data_df_Inum_id.shape[0])] )
@@ -2210,6 +2472,7 @@ active_learning_cc_aggregate_functions = {
         }
 active_learning_interm_functions = {
         'interm_label': interm_label,
+        'interm_mock': interm_mock,
         'interm_prob': interm_prob
         }
 if __name__ == '__main__':
