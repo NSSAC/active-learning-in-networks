@@ -114,16 +114,11 @@ def cc_entropy(y_preds, y_probs, disagreement_num_classes, **kwargs):
     return q_entropy
 def max_entropy(y_preds, y_probs, disagreement_num_classes, **kwargs):
     #kl_pq = kl_divergence(y_probs[0], y_probs[1])
-    #kl_qp = kl_divergence(y_probs[1], y_probs[0])
-    p_entropy = entropy(y_probs[0], axis=1)
-    q_entropy = entropy(y_probs[1], axis=1)
-    return np.max([p_entropy.reshape(-1),q_entropy.reshape(-1)], axis=0)
+    return np.max([entropy(y_prob, axis=1).reshape(-1) for y_prob in y_probs], axis=0)
 def avg_entropy(y_preds, y_probs, disagreement_num_classes, **kwargs):
     #kl_pq = kl_divergence(y_probs[0], y_probs[1])
     #kl_qp = kl_divergence(y_probs[1], y_probs[0])
-    p_entropy = entropy(y_probs[0], axis=1)
-    q_entropy = entropy(y_probs[1], axis=1)
-    return (p_entropy+q_entropy)/2
+    return np.average([entropy(y_prob, axis=1).reshape(-1) for y_prob in y_probs], axis=0)
 def get_disagreement_ranking(y_preds, y_probs, num_classes):
     '''
     Returns: np.array() where element [i] is the score from [0,1] where the higher it is, the more disagreeable the candidate.
@@ -161,9 +156,7 @@ def qbc_to_max_us_scaledv2(y_preds, y_probs, disagreement_num_classes):
     disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
-    model_1_entropy = entropy(y_probs[1], axis=1)
-    model_2_entropy = entropy(y_probs[0], axis=1)
-    avg_ss = np.max([model_1_entropy.reshape(-1),model_2_entropy.reshape(-1)], axis=0)
+    avg_ss=  np.max([entropy(y_prob, axis=1).reshape(-1) for y_prob in y_probs], axis=0)
     metric = avg_ss 
     # If they don't disagree on any of them, ignore the disagreemenet function
     if disagreed_y.sum() != 0:
@@ -175,9 +168,7 @@ def qbc_to_avg_us_scaledv2(y_preds, y_probs, disagreement_num_classes):
     disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
-    model_1_entropy = entropy(y_probs[1], axis=1)
-    model_2_entropy = entropy(y_probs[0], axis=1)
-    avg_ss = (model_1_entropy+model_2_entropy)/2
+    avg_ss=  np.average([entropy(y_prob, axis=1).reshape(-1) for y_prob in y_probs], axis=0)
     metric = avg_ss 
     # If they don't disagree on any of them, ignore the disagreemenet function
     if disagreed_y.sum() != 0:
@@ -255,9 +246,9 @@ def qbc_to_max_us_scaled(y_preds, y_probs, disagreement_num_classes, **kwargs):
     disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
-    model_1_entropy = entropy(y_probs[1], axis=1)
-    model_2_entropy = entropy(y_probs[0], axis=1)
-    avg_ss = np.max([model_1_entropy.reshape(-1),model_2_entropy.reshape(-1)], axis=0)
+    #model_1_entropy = entropy(y_probs[1], axis=1)
+    #model_2_entropy = entropy(y_probs[0], axis=1)
+    avg_ss= np.max([entropy(y_prob, axis=1).reshape(-1) for y_prob in y_probs], axis=0)
     # If they don't disagree on any of them, ignore the disagreemenet function
     if disagreed_y.sum() != 0:
         avg_ss  [~disagreed_y] = epsilon*avg_ss  [~disagreed_y]
@@ -267,9 +258,9 @@ def qbc_to_avg_us_scaled(y_preds, y_probs, disagreement_num_classes, **kwargs):
     disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
-    model_1_entropy = entropy(y_probs[1], axis=1)
-    model_2_entropy = entropy(y_probs[0], axis=1)
-    avg_ss = (model_1_entropy+model_2_entropy)/2
+    #model_1_entropy = entropy(y_probs[1], axis=1)
+    #model_2_entropy = entropy(y_probs[0], axis=1)
+    avg_ss= np.average([entropy(y_prob, axis=1).reshape(-1) for y_prob in y_probs], axis=0)
     # If they don't disagree on any of them, ignore the disagreemenet function
     if disagreed_y.sum() != 0:
         avg_ss  [~disagreed_y] = epsilon*avg_ss  [~disagreed_y]
@@ -299,9 +290,7 @@ def qbc_to_max_us(y_preds, y_probs, disagreement_num_classes, **kwargs):
     disagreement_ranking = get_disagreement_ranking(y_preds, y_probs, disagreement_num_classes)
     max_disagreement_ranking = max(disagreement_ranking)
     disagreed_y = max_disagreement_ranking == disagreement_ranking
-    model_1_entropy = entropy(y_probs[1], axis=1)
-    model_2_entropy = entropy(y_probs[0], axis=1)
-    avg_ss = np.max([model_1_entropy.reshape(-1),model_2_entropy.reshape(-1)], axis=0)
+    avg_ss= np.max([entropy(y_prob, axis=1).reshape(-1) for y_prob in y_probs], axis=0)
     # If they don't disagree on any of them, ignore the disagreemenet function
     if disagreed_y.sum() != 0:
         avg_ss  [~disagreed_y] = epsilon
@@ -313,7 +302,7 @@ def qbc_to_avg_us(y_preds, y_probs, disagreement_num_classes, **kwargs):
     disagreed_y = max_disagreement_ranking == disagreement_ranking
     model_1_entropy = entropy(y_probs[1], axis=1)
     model_2_entropy = entropy(y_probs[0], axis=1)
-    avg_ss = (model_1_entropy+model_2_entropy)/2
+    avg_ss= np.average([entropy(y_prob, axis=1).reshape(-1) for y_prob in y_probs], axis=0)
     # If they don't disagree on any of them, ignore the disagreemenet function
     if disagreed_y.sum() != 0:
         avg_ss  [~disagreed_y] = epsilon
@@ -1437,7 +1426,7 @@ class AlfNetHeirarchical:
         def check_key(key):
             return key in kwargs.keys() and kwargs[key]
         sample_clusters = check_key('sample_clusters')
-        use_majority_voting = check_key('use_majority_voting')
+        use_majority_voting = check_key('use_majority_voting_fixed')
         if not self.done_first_iteration:
             self.done_first_iteration = True 
             query_train_id_Iquery_id = []
@@ -1471,7 +1460,7 @@ class AlfNetHeirarchical:
                 y_revealed_num_id_Irev_id = np.array(kwargs['X_train_num_id_Itrain_id'])[y_revealed_train_id_Irev_id].flatten()
                 for num_id, cl in zip(y_revealed_num_id_Irev_id , y_revealed_classes_Irev_id):
                     majority_label[self.membership_Inum_id[num_id]][cl]+=1
-                majority_label_proportions = {cluster: [0 if sum(total) == 0 else total[cl]/sum(total) for cl in range(kwargs['num_classes'])] for cluster, total in majority_label.items()}
+                majority_label_proportions = {cluster: [1/kwargs['num_classes'] if sum(total) == 0 else total[cl]/sum(total) for cl in range(kwargs['num_classes'])] for cluster, total in majority_label.items()}
             if use_majority_voting:
                 
                 y_mc_cand_prob_Icand_id = np.array([majority_label_proportions[cluster] for cluster in node_clusters_Icand_id])
@@ -1664,7 +1653,7 @@ class AlfNet:
                 y_revealed_num_id_Irev_id = np.array(kwargs['X_train_num_id_Itrain_id'])[y_revealed_train_id_Irev_id].flatten()
                 for num_id, cl in zip(y_revealed_num_id_Irev_id , y_revealed_classes_Irev_id):
                     majority_label[self.membership_Inum_id[num_id]][cl]+=1
-                majority_label_proportions = {cluster: [0 if sum(total) == 0 else total[cl]/sum(total) for cl in range(kwargs['num_classes'])] for cluster, total in majority_label.items()}
+                majority_label_proportions = {cluster: [1/kwargs['num_classes'] if sum(total) == 0 else total[cl]/sum(total) for cl in range(kwargs['num_classes'])] for cluster, total in majority_label.items()}
             if use_majority_voting:
                 
                 y_mc_cand_prob_Icand_id = np.array([majority_label_proportions[cluster] for cluster in node_clusters_Icand_id])
@@ -1716,7 +1705,7 @@ class AlfNet:
                 disagreemenet_scores_scaled_per_cluster = [(disagreemenet_scores_summed_per_cluster[cluster]/max(1,cluster_num_revealed [cluster]), cluster) for cluster in populated_clusters]
                 if 'print_cluster_disag_count' in kwargs.keys():
                     top_disagreement_score = disagreement_scores_Icand_id.max()
-                    num_top_per_cluster = {cluster: [(scores == top_disagreement_score).sum(), disagreemenet_scores_scaled_per_cluster[cluster], scores.shape[0]] for cluster, scores in disagreement_scores_per_cluster.items()}
+                    num_top_per_cluster = {cluster: [(scores['score'] == top_disagreement_score).sum(), disagreemenet_scores_scaled_per_cluster[cluster], scores.shape[0]] for cluster, scores in disagreement_scores_per_cluster.items()}
                     ndf = pd.DataFrame.from_dict(num_top_per_cluster, orient='index', columns=['num_top', 'cluster_score', 'cluster_size'])
                     path=kwargs['print_cluster_disag_count' ]
                     num = len(os.listdir(path) )
